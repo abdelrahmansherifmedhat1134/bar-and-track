@@ -1,6 +1,6 @@
 {
-  "name": "Bar & Track",
-  "short_name": "Bar & Track",
+  "name": "Bar & Track (Beta)",
+  "short_name": "B&T Beta",
   "description": "Calisthenics and running training with a return-to-training ramp, belt-weighted progression and GPS runs.",
   "id": "./",
   "start_url": "./#today",
