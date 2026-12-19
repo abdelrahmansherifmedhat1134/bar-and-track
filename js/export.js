@@ -1,5 +1,6 @@
 // Exports: CSV training log, calendar reminders (.ics and Google Calendar links). Pure.
 import { EX, TESTS, TPL, RUN_ALTS } from './data.js';
+import { epley } from './program.js';
 import { dayKey, pad, addDays } from './util.js';
 
 const csvCell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
@@ -9,30 +10,66 @@ export function timeOfDay(date) { const h = new Date(date).getHours(); return h 
 /** Session-level columns repeated on each row so a pivot table can group by them. */
 function sessCols(s) {
   const t = new Date(s.date), live = s.mode === 'live';
-  const r = s.ready || {};
-  return [live ? `${pad(t.getHours())}:${pad(t.getMinutes())}` : '', live && s.dur ? Math.round(s.dur / 60) : '', live ? timeOfDay(s.date) : '', s.fasted ? 'yes' : 'no', r.sleep || '', r.energy || '', r.sore || '', r.stress || ''];
+  const r = s.ready || {}, f = s.flags || {}, p = s.post || {};
+  const durMin = live && s.dur ? Math.min(180, Math.round(s.dur / 60)) : '';
+  return [
+    live ? `${pad(t.getHours())}:${pad(t.getMinutes())}` : '',
+    durMin,
+    live ? timeOfDay(s.date) : '',
+    s.fasted ? 'yes' : 'no',
+    r.sleep || '', r.energy || '', r.sore || '', r.stress || '',
+    s.id || '', s.phase || '',
+    f.sh ? 'yes' : 'no', f.kn ? 'yes' : 'no',
+    p.sh || '', p.kn || ''
+  ];
 }
 
-/** One row per set (plus one per run / test). Oldest first. The last columns describe the session:
- *  start time and duration (live sessions), time of day, fasting and the readiness answers. */
+/** One row per set (plus one per run / test). Oldest first. Includes session context,
+ *  targets, unilateral L/R values, effective load & RIR-adjusted e1RM, and pain flags. */
 export function buildCSV(model) {
-  const rows = [['date', 'session', 'logging', 'section', 'exercise', 'set', 'reps_or_seconds', 'added_kg', 'reps_in_reserve', 'bodyweight_kg', 'readiness', 'session_effort', 'run_km', 'notes',
-    'start_time', 'duration_min', 'time_of_day', 'fasted', 'sleep', 'energy', 'soreness', 'stress']];
+  const rows = [[
+    'date', 'session', 'logging', 'section', 'exercise', 'set',
+    'reps_or_seconds', 'added_kg', 'reps_in_reserve', 'bodyweight_kg', 'readiness', 'session_effort', 'run_km', 'notes',
+    'start_time', 'duration_min', 'time_of_day', 'fasted', 'sleep', 'energy', 'soreness', 'stress',
+    'session_id', 'phase', 'shoulder_flag', 'knee_flag', 'shoulder_post', 'knee_post',
+    'unit', 'target', 'target_kg', 'target_rir', 'left_val', 'right_val', 'effective_load_kg', 'e1rm_kg',
+    'run_seconds', 'run_pace_s_km', 'run_effort'
+  ]];
   for (const s of model.sessions.slice().reverse()) {
     const sc = sessCols(s), before = rows.length;
     const d = dayKey(s.date), bw = model.bwAt(s.date), rd = s.ready && s.ready.score ? s.ready.score.toFixed(1) : '';
     const rpe = (s.post && s.post.rpe) || '', notes = (s.post && s.post.notes) || '';
     const mode = s.pending ? 'pending' : s.mode;
+    const extraEmpty = ['', '', '', '', '', '', '', '', '', '', ''];
     for (const it of s.items || []) {
-      (it.warm || []).forEach((z, j) => rows.push([d, s.title, mode, 'warm-up', EX[it.x] ? EX[it.x].n : it.x, 'W' + (j + 1), z.r, z.kg || 0, '', bw, rd, rpe, '', notes]));
-      (it.sets || []).forEach((z, j) => rows.push([d, s.title, mode, it.sec, EX[it.x] ? EX[it.x].n : it.x, j + 1, z.r, z.kg || 0, z.rir ?? '', bw, rd, rpe, '', notes]));
+      const ex = EX[it.x];
+      const unit = ex ? (ex.k === 'hold' ? 's' : 'reps') : '';
+      const bwPct = ex ? (ex.bwPct ?? (ex.wlo || ['pullup', 'chinup', 'dip', 'pushup'].includes(it.x) ? 1 : 0)) : 0;
+      const planTargets = (it.plan && it.plan.targets) || [];
+      const planKg = it.plan && it.plan.load != null ? it.plan.load : '';
+      const planRir = it.plan && it.plan.rir != null ? it.plan.rir : '';
+      (it.warm || []).forEach((z, j) => rows.push([d, s.title, mode, 'warm-up', ex ? ex.n : it.x, 'W' + (j + 1), z.r, z.kg || 0, '', bw, rd, rpe, '', notes, ...sc, unit, '', '', '', '', '', '', '', '', '', '']));
+      (it.sets || []).forEach((z, j) => {
+        const effLoad = bwPct * bw + (+z.kg || 0);
+        const effReps = (+z.r || 0) + (z.rir != null && z.rir !== '' ? +z.rir : 0);
+        const est = effLoad > 0 && effReps > 0 && unit === 'reps' ? epley(effLoad, effReps).toFixed(1) : '';
+        const tgt = planTargets[j] ?? planTargets[planTargets.length - 1] ?? '';
+        rows.push([
+          d, s.title, mode, it.sec, ex ? ex.n : it.x, j + 1, z.r, z.kg || 0, z.rir ?? '', bw, rd, rpe, '', notes,
+          ...sc, unit, tgt, planKg, planRir, z.rL ?? '', z.rR ?? '', effLoad > 0 ? effLoad.toFixed(1) : '', est,
+          '', '', ''
+        ]);
+      });
     }
     if (s.run) {
       const lbl = s.run.alt === 'run' ? `Run-walk level ${(+s.run.lvl || 0) + 1}` : RUN_ALTS[s.run.alt] || 'Run';
-      rows.push([d, s.title, mode, 'run', lbl, '', s.run.completed || '', '', '', bw, rd, s.run.effort || rpe, s.run.gps && s.run.gps.km ? s.run.gps.km.toFixed(2) : '', notes]);
+      rows.push([
+        d, s.title, mode, 'run', lbl, '', s.run.completed || '', '', '', bw, rd, s.run.effort || rpe, s.run.gps && s.run.gps.km ? s.run.gps.km.toFixed(2) : '', notes,
+        ...sc, '', '', '', '', '', '', '', '',
+        s.run.secs || '', s.run.gps && s.run.gps.pace ? Math.round(s.run.gps.pace) : '', s.run.effort || ''
+      ]);
     }
-    if (s.test) rows.push([d, 'Test day', mode, 'test', TESTS.map(([k, l]) => `${l} ${s.test[k] ?? '-'}`).join(' / ') + ` / run ${s.test.runMin ?? '-'} min`, '', '', '', '', s.test.bw || bw, '', '', '', notes]);
-    for (let i = before; i < rows.length; i++) rows[i].push(...sc);
+    if (s.test) rows.push([d, 'Test day', mode, 'test', TESTS.map(([k, l]) => `${l} ${s.test[k] ?? '-'}`).join(' / ') + ` / run ${s.test.runMin ?? '-'} min`, '', '', '', '', s.test.bw || bw, '', '', '', notes, ...sc, ...extraEmpty]);
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }

@@ -16,7 +16,7 @@ const itemLine = (it) => `${it.sets} × ${rangeTxt(it.targets, it.x)}${kgTxt(it.
 const loadable = (x) => !!(EX[x].wlo || EX[x].always);
 function statusChip(st) {
   return st === 'load+' ? '<span class="chip good">+ weight</span>' : st === 'upgrade' ? '<span class="chip good">Harder version ready</span>' : st === 'load-' ? '<span class="chip warn">− weight</span>'
-    : st === 'grind' ? '<span class="chip warn">Hold weight</span>' : st === 'new' ? '<span class="chip">First time</span>' : '';
+    : st === 'grind' ? '<span class="chip warn">Hold weight</span>' : st === 'stall' ? '<span class="chip warn">Plateau</span>' : st === 'new' ? '<span class="chip">First time</span>' : '';
 }
 function chips(act, val, n, labels, extra = '') { return `<div class="chips" style="--n:${n}" role="group">${Array.from({ length: n }, (_, k) => { const v = labels ? labels[k][0] : k + 1; const on = String(val) === String(v); return `<button type="button" class="${on ? 'on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}"${extra}>${labels ? esc(labels[k][1]) : k + 1}</button>`; }).join('')}</div>`; }
 export const demoHTML = (x, cls = '') => `<div class="demo ${cls}" data-ex="${x}"></div>`;
@@ -67,13 +67,14 @@ export function viewToday(M, ui) {
     const T = TPL[tid]; const pl = M.planSession(tid, M.ctxFor(tid));
     hero = `<section class="card hero ${T.kind === 'run' ? 'run' : ''}"><div class="spread"><span class="eyebrow">Today · ${DAYS_LONG[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}</span><span class="chip bar">${esc(ph.name)}</span></div>
       <h2>${esc(T.name)}</h2>${todays.length ? `<div class="row">${todays.map((s) => `<span class="chip good">Done: ${esc(s.title)}</span>`).join('')}</div>` : ''}
-      <div class="list">${pl.items.filter((i) => i.sec === 'main').map((i) => `<div class="li"><div><div class="t">${esc(EX[i.x].n)}</div><div class="s num">${itemLine(i)}</div></div>${statusChip(i.status)}</div>`).join('')}
-      ${pl.run ? `<div class="li"><div><div class="t">${pl.run.full ? 'Run-walk' : 'Finisher: run-walk'} · level ${pl.run.lvl + 1}</div><div class="s">${esc(pl.run.desc)}</div></div><span class="chip track">easy</span></div>` : ''}</div>
+      <div class="list">${pl.run ? `<div class="li"><div><div class="t">${pl.run.full ? 'Run-walk' : 'Run-walk (first)'} · level ${pl.run.lvl + 1}</div><div class="s">${esc(pl.run.desc)}</div></div><span class="chip track">easy</span></div>` : ''}
+      ${pl.items.filter((i) => i.sec === 'main').map((i) => `<div class="li"><div><div class="t">${esc(EX[i.x].n)}</div><div class="s num">${itemLine(i)}</div></div>${statusChip(i.status)}</div>`).join('')}</div>
       <button class="btn primary wide" data-act="start" data-id="${tid}">Start</button></section>`;
   } else {
     hero = `<section class="card hero rest"><span class="eyebrow">Today · ${DAYS_LONG[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}</span><h2>Rest day</h2>
-      <p class="small">Recovery is when the muscle is built. A walk and the 5-minute shoulder routine are enough.</p>
-      <label class="f" for="startpick">Train anyway<select id="startpick" data-ch="startpick"><option value="">Choose a session…</option>${PROGRAM_TPLS.map((k) => `<option value="${k}">${esc(TPL[k].name)}</option>`).join('')}</select></label></section>`;
+      <p class="small">Recovery is when the muscle is built. A walk and the shoulder &amp; neck care session keep joints resilient.</p>
+      <button class="btn wide" data-act="start" data-id="S">Start Shoulder + Neck Care</button>
+      <label class="f" for="startpick">Or train another session<select id="startpick" data-ch="startpick"><option value="">Choose a session…</option>${PROGRAM_TPLS.map((k) => `<option value="${k}">${esc(TPL[k].name)}</option>`).join('')}</select></label></section>`;
   }
   const ws = M.weekStartOf(now); let strip = '';
   for (let i = 0; i < 7; i++) {
@@ -85,9 +86,9 @@ export function viewToday(M, ui) {
   const pre = M.prehab.has(dayKey(now));
   const last7 = Array.from({ length: 7 }, (_, i) => M.prehab.has(dayKey(addDays(now, i - 6))));
   return `${hero}
-  <section class="card"><div class="split"><div><h3>Morning shoulder routine</h3><p class="small muted">Prone Y-T-W raises 2 × 8 and bar pass-throughs 2 × 12. About 5 minutes.</p></div>
+  <section class="card"><div class="split"><div><h3>Morning shoulder &amp; neck routine</h3><p class="small muted">Chin tucks, thoracic rotation, Y-T-W raises &amp; pass-throughs (~5 min). Or run the full rest-day session.</p></div>
     <button class="check ${pre ? 'on' : ''}" data-act="prehab" aria-pressed="${pre}" aria-label="Shoulder routine done today">${CHECK}</button></div>
-    <div class="row small muted">Last 7 days ${last7.map((b) => `<span class="dot ${b ? 'str' : ''}"></span>`).join('')}</div></section>
+    <div class="spread small muted"><span>Last 7 days ${last7.map((b) => `<span class="dot ${b ? 'str' : ''}"></span>`).join('')}</span><button class="btn sm ghost" data-act="start" data-id="S">Full care session</button></div></section>
   <section class="card"><div class="spread"><h3>This week</h3><span class="small muted num">${st.n} week streak</span></div><div class="week">${strip}</div>
     <div class="grid3"><div class="tile"><b>${w.days.size}<small>/${M.plannedDays()}</small></b><span>Days trained</span></div><div class="tile"><b>${Math.round(w.strMin + w.runMin)}</b><span>Minutes</span></div><div class="tile"><b>L${M.runLevel().lvl + 1}</b><span>Run-walk level</span></div></div></section>
   <section class="card"><h3>Coach</h3>${M.coachNotes().map((n) => noteHTML(n, M)).join('') || '<p class="empty">Nothing to adjust. Follow the plan.</p>'}</section>`;
@@ -157,11 +158,34 @@ export function viewTest(M, ui) {
 }
 
 /* ===================== Live workout ===================== */
-/** Every set of the session in order (warm-up sets first within an exercise), then the run. */
+/** Unified exercise order for a live workout (default: run first if present, then items). */
+export function orderOf(L) {
+  const valid = new Set();
+  if (L.run) valid.add('run');
+  L.items.forEach((_, i) => valid.add('i:' + i));
+  const out = [];
+  for (const tok of (L.order || [])) if (valid.has(tok) && !out.includes(tok)) out.push(tok);
+  if (L.run && !out.includes('run')) out.unshift('run');
+  L.items.forEach((_, i) => { const t = 'i:' + i; if (!out.includes(t)) out.push(t); });
+  return out;
+}
+/** Elapsed workout time in seconds, excluding paused time. */
+export function liveElapsedSec(L, now = Date.now()) {
+  if (!L) return 0;
+  const end = L.paused ? (L.pausedAt || now) : now;
+  return Math.max(0, (end - L.start - (L.pausedMs || 0)) / 1000);
+}
+/** Every set of the session in display order (respects L.order, with run first by default). */
 export function stepsOf(L) {
   const out = [];
-  L.items.forEach((it, i) => { (it.wrows || []).forEach((_, j) => out.push({ i, j, w: true })); it.rows.forEach((_, j) => out.push({ i, j, w: false })); });
-  if (L.run) out.push({ run: true });
+  for (const tok of orderOf(L)) {
+    if (tok === 'run') { if (L.run) out.push({ run: true }); }
+    else {
+      const i = +tok.slice(2); const it = L.items[i]; if (!it) continue;
+      (it.wrows || []).forEach((_, j) => out.push({ i, j, w: true }));
+      it.rows.forEach((_, j) => out.push({ i, j, w: false }));
+    }
+  }
   return out;
 }
 export const rowAt = (L, st) => (st && !st.run ? (st.w ? L.items[st.i].wrows[st.j] : L.items[st.i].rows[st.j]) : null);
@@ -169,8 +193,8 @@ export const rowAt = (L, st) => (st && !st.run ? (st.w ? L.items[st.i].wrows[st.
 export function curStep(L) {
   const S = stepsOf(L);
   if (L.cur != null && L.cur >= 0 && L.cur < S.length) return { S, k: L.cur };
-  let k = S.findIndex((st) => !st.run && !rowAt(L, st).done);
-  if (k < 0) k = L.run ? S.length - 1 : S.length;
+  let k = S.findIndex((st) => st.run ? !(L.run.completed || L.run.secs) : !rowAt(L, st).done);
+  if (k < 0) k = S.length;
   return { S, k };
 }
 export function targetOf(it, j, w) {
@@ -190,19 +214,23 @@ export function stepLabel(L, st, long = true) {
 const holdBtn = (it, i, j, w) => (EX[it.x].k === 'hold' ? `<button class="btn sm holdgo" data-act="holdgo" data-i="${i}" data-j="${j}"${w ? ' data-w="1"' : ''}>Start ${fmtDur(targetOf(it, j, w))} timer</button>` : '');
 function setRowHTML(ui, it, i, j, w) {
   const e = EX[it.x], r = w ? it.wrows[j] : it.rows[j], showKg = loadable(it.x) && it.sec !== 'test', W = w ? ' data-w="1"' : '', id = `${w ? 'w' : ''}${i}-${j}`;
+  const isEach = !w && !!e.each && it.sec === 'main';
   const nW = (it.wrows || []).length;
   const askRir = !w && r.done && it.sec === 'main' && ui.rirAsk && ui.rirAsk.i === i && ui.rirAsk.j === j;
   const ph = it.sec === 'test' ? 'max' : targetOf(it, j, w);
+  const lrHtml = isEach ? `<div class="lrrow"><div class="inl"><input class="num" type="number" inputmode="numeric" min="0" max="999" aria-label="Set ${j + 1} left side" placeholder="${ph}" value="${esc(r.rL ?? '')}" data-in="setl" data-i="${i}" data-j="${j}"><em>L</em></div><div class="inl"><input class="num" type="number" inputmode="numeric" min="0" max="999" aria-label="Set ${j + 1} right side" placeholder="${ph}" value="${esc(r.rR ?? '')}" data-in="setr2" data-i="${i}" data-j="${j}"><em>R</em></div></div>` : '';
   return `<div class="setrow ${showKg ? '' : 'nokg'} ${r.done ? 'is-done' : ''} ${w ? 'warm' : ''}" id="row-${id}"><span class="sn">${w ? 'W' : j + 1}</span>
       <div class="inl"><input class="num" type="number" inputmode="numeric" min="0" max="999" id="s-${id}" aria-label="${w ? 'Warm-up set' : `Set ${j + 1}`} ${unitWord(it.x)}" placeholder="${ph}" value="${esc(r.r)}" data-in="setr" data-i="${i}" data-j="${j}"${W}><em>${e.k === 'hold' ? 's' : 'reps'}</em></div>
       ${showKg ? `<div class="inl"><input class="num" type="number" inputmode="decimal" step="0.5" min="0" max="200" id="k-${id}" aria-label="${w ? 'Warm-up set' : `Set ${j + 1}`} added kg" placeholder="${w ? r.l : it.load || 0}" value="${esc(r.kg)}" data-in="setkg" data-i="${i}" data-j="${j}"${W}><em>+kg</em></div>` : ''}
       <button class="check ${r.done ? 'on' : ''}" aria-label="${w ? 'Warm-up set' : `Set ${j + 1}`} done" aria-pressed="${r.done}" data-act="setdone" data-i="${i}" data-j="${j}"${W}>${CHECK}</button>
+      ${lrHtml}
       ${askRir ? `<div class="rirask"><span class="small">Reps left in the tank?</span>${chips('rir', r.rir, 5, [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4+']], ` data-i="${i}" data-j="${j}"`)}</div>` : !w && r.done && r.rir != null && r.rir !== '' && it.sec === 'main' ? `<button class="rirtag" data-act="riredit" data-i="${i}" data-j="${j}">${r.rir} left</button>` : ''}</div>${w && j === nW - 1 ? '<div class="small muted warmnote">Warm-up sets are not counted in your progress.</div>' : ''}`;
 }
-function runBlockHTML(L) {
+function runBlockHTML(L, tokIdx = -1, tokLen = 0) {
   const R = L.run; if (!R) return '';
   const g = R.gps, test = R.alt === 'test';
-  return `<div class="ex" id="runblock"><div class="eyebrow">${test ? 'Test · last item' : R.alt === 'free' ? 'Free run' : R.full ? 'Main run' : 'Finisher'}${R.alt === 'run' ? ` · level ${R.lvl + 1}` : ''}</div><h3>${test ? 'Continuous easy run' : R.alt === 'walk' ? 'Brisk walk' : R.alt === 'free' ? 'Run' : 'Run-walk'}</h3>
+  const moveBtns = tokIdx >= 0 && tokLen > 1 ? `<div class="row nowrap"><button class="btn sm ghost" data-act="moveex" data-tok="run" data-dir="-1" ${tokIdx === 0 ? 'disabled' : ''} aria-label="Move run up">↑</button><button class="btn sm ghost" data-act="moveex" data-tok="run" data-dir="1" ${tokIdx === tokLen - 1 ? 'disabled' : ''} aria-label="Move run down">↓</button></div>` : '';
+  return `<div class="ex" id="runblock"><div class="spread"><div><div class="eyebrow">${test ? 'Test · last item' : R.alt === 'free' ? 'Free run' : R.full ? 'Main run' : 'Run'}${R.alt === 'run' ? ` · level ${R.lvl + 1}` : ''}</div><h3>${test ? 'Continuous easy run' : R.alt === 'walk' ? 'Brisk walk' : R.alt === 'free' ? 'Run' : 'Run-walk'}</h3></div>${moveBtns}</div>
       ${R.desc ? `<p class="small muted">${esc(R.desc)}. Easy pace: you can talk in full sentences.${R.why ? ' ' + esc(R.why) : ''}</p>` : ''}
       <label class="toggle ${R.gpsOn ? 'on' : ''}"><input type="checkbox" id="gpsOn" data-ch="gpson" ${R.gpsOn ? 'checked' : ''}> Track distance with GPS</label>
       ${g && g.km ? `<p class="small num">${g.km.toFixed(2)} km${g.pace ? ` · ${fmtPace(g.pace)} /km` : ''}</p>` : ''}
@@ -213,7 +241,7 @@ function runBlockHTML(L) {
       <span class="lbl">How hard was the run? (1–10)</span>${chips('runeff', R.effort, 10)}</div>`;
 }
 const modeSeg = () => `<div class="seg" role="group" aria-label="Workout view"><button class="${prefs.focus ? 'on' : ''}" data-act="wmode" data-v="1" aria-pressed="${prefs.focus}">Focus</button><button class="${prefs.focus ? '' : 'on'}" data-act="wmode" data-v="0" aria-pressed="${!prefs.focus}">List</button></div>`;
-const liveHead = (L) => `<div class="sticky-head"><div><div class="eyebrow">${esc(L.phaseName || '')}${L.short ? ' · short' : ''}</div><h2>${esc(L.title)}</h2></div><div class="row nowrap"><div class="tile clock"><b data-elapsed class="num">${fmtDur((Date.now() - L.start) / 1000)}</b><span>Elapsed</span></div></div></div>`;
+const liveHead = (L) => `<div class="sticky-head"><div><div class="eyebrow">${esc(L.phaseName || '')}${L.short ? ' · short' : ''}${L.paused ? ' · PAUSED' : ''}</div><h2>${esc(L.title)}</h2></div><div class="row nowrap"><button class="btn sm ${L.paused ? 'primary' : ''}" data-act="wpause" aria-pressed="${!!L.paused}">${L.paused ? 'Resume' : 'Pause'}</button><div class="tile clock ${L.paused ? 'is-paused' : ''}"><b data-elapsed class="num">${fmtDur(liveElapsedSec(L))}</b><span>${L.paused ? 'Paused' : 'Elapsed'}</span></div></div></div>`;
 const bwCard = (L) => (L.kind === 'test' ? `<section class="card"><label class="f" for="liveBw">Bodyweight today (kg) <span class="muted">optional</span><input class="num" type="number" step="0.1" min="30" max="200" inputmode="decimal" id="liveBw" value="${esc(L.bw ?? '')}" data-in="livebw"></label></section>` : '');
 const endCard = (L) => `<section class="card"><div class="grid2"><button class="btn danger" data-act="wdiscard">Discard</button><button class="btn primary" data-act="wfinish">${L.kind === 'test' ? 'Finish &amp; save results' : 'Finish &amp; check in'}</button></div>
   <p class="small muted">${L.kind === 'test' ? 'Each test you complete is saved; skipped ones are left out.' : 'Only ticked sets are saved. An empty box counts as the target.'}</p></section>`;
@@ -252,37 +280,49 @@ function viewFocus(M, ui) {
         <label class="inl big"><input class="num" type="number" inputmode="numeric" min="0" max="999" id="fs-${st.w ? 'w' : ''}${i}-${j}" aria-label="${unitWord(it.x)} done" placeholder="${test ? '0' : tgt}" value="${esc(r.r)}" data-in="setr" data-i="${i}" data-j="${j}"${W}><em>${e.k === 'hold' ? 's' : 'reps'}</em></label>
         ${showKg ? `<label class="inl big"><input class="num" type="number" inputmode="decimal" step="0.5" min="0" max="200" id="fk-${st.w ? 'w' : ''}${i}-${j}" aria-label="added kg" placeholder="${kg || 0}" value="${esc(r.kg)}" data-in="setkg" data-i="${i}" data-j="${j}"${W}><em>+kg</em></label>` : ''}
       </div>
-      ${e.k === 'hold' ? `<button class="btn wide holdgo big" data-act="holdgo" data-i="${i}" data-j="${j}"${W}>▶ Start ${fmtDur(tgt)} timer</button>` : ''}
+      ${!st.w && e.each && it.sec === 'main' ? `<div class="grid2"><label class="inl"><input class="num" type="number" inputmode="numeric" min="0" max="999" aria-label="Left side" placeholder="${tgt}" value="${esc(r.rL ?? '')}" data-in="setl" data-i="${i}" data-j="${j}"><em>L ${e.k === 'hold' ? 's' : 'reps'}</em></label><label class="inl"><input class="num" type="number" inputmode="numeric" min="0" max="999" aria-label="Right side" placeholder="${tgt}" value="${esc(r.rR ?? '')}" data-in="setr2" data-i="${i}" data-j="${j}"><em>R ${e.k === 'hold' ? 's' : 'reps'}</em></label></div>` : ''}
+      ${e.k === 'hold' ? `<button class="btn wide holdgo big" data-act="holdgo" data-i="${i}" data-j="${j}"${W}>▶ Start ${fmtDur(tgt)}${e.each ? ' × 2 sides' : ''} timer</button>` : ''}
       <button class="btn primary wide done big" data-act="setdone" data-i="${i}" data-j="${j}"${W}>${r.done ? 'Done ✓ (tap to undo)' : e.k === 'hold' ? 'Done without timer' : 'Done'}</button>
       <div class="grid2 fnav"><button class="btn sm" data-act="fnav" data-v="-1" ${k === 0 ? 'disabled' : ''}>‹ Previous</button><button class="btn sm" data-act="fnav" data-v="1" ${k >= S.length - 1 ? 'disabled' : ''}>Next ›</button></div>
       <details class="how" data-key="fhow-${it.x}" open><summary>How to do it</summary>${cuesHTML(it.x)}${videoLink(it.x)}</details>
       <div class="row">${!st.w ? `<button class="btn sm ghost" data-act="addset" data-i="${i}">+ Set</button>` : ''}${e.k === 'reps' ? `<button class="btn sm ghost" data-act="repcount" data-i="${i}">Count reps (beta)</button>` : ''}${alts.length && !test ? `<select class="sm" id="fswap-${i}" data-ch="swap" data-i="${i}" aria-label="Swap exercise"><option value="">Swap…</option>${alts.map((a) => `<option value="${a}">${esc(EX[a].n)}</option>`).join('')}</select>` : ''}</div>
     </section>`;
   }
-  const doneN = S.filter((x) => !x.run && rowAt(L, x).done).length, setN = S.filter((x) => !x.run).length;
-  const strip = `<div class="progstrip" aria-label="${doneN} of ${setN} sets done"><div class="prog"><i style="width:${setN ? ((doneN / setN) * 100).toFixed(1) : 0}%"></i></div><span class="small muted num nowrap">${doneN}/${setN} sets</span>${modeSeg()}</div>`;
-  const jump = `<details class="card jump" data-key="jump"><summary>All exercises · jump to any</summary><div class="list">${L.items.map((it, i) => {
-    const n = it.rows.filter((r) => r.done).length, here = st && !st.run && st.i === i;
-    return `<button class="li jumpli ${here ? 'here' : ''}" data-act="fjump" data-i="${i}"><span class="t">${esc(EX[it.x].n)}</span><span class="small muted num">${n}/${it.rows.length}${n === it.rows.length && n ? ' ✓' : ''}</span></button>`;
-  }).join('')}${L.run ? `<button class="li jumpli ${st && st.run ? 'here' : ''}" data-act="fjump" data-i="run"><span class="t">${L.run.alt === 'test' ? 'Run test' : 'Run'}</span><span class="small muted">${L.run.completed || L.run.secs ? '✓' : ''}</span></button>` : ''}</div></details>`;
+  const doneN = S.filter((x) => x.run ? !!(L.run.completed || L.run.secs) : rowAt(L, x).done).length, setN = S.length;
+  const strip = `<div class="progstrip" aria-label="${doneN} of ${setN} steps done"><div class="prog"><i style="width:${setN ? ((doneN / setN) * 100).toFixed(1) : 0}%"></i></div><span class="small muted num nowrap">${doneN}/${setN}</span>${modeSeg()}</div>`;
+  const ord = orderOf(L);
+  const jump = `<details class="card jump" data-key="jump"><summary>All exercises · jump or reorder</summary><div class="list">${ord.map((tok, idx) => {
+    const up = `<button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>`;
+    const dn = `<button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="1" ${idx === ord.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>`;
+    if (tok === 'run') {
+      const here = st && st.run;
+      return `<div class="li jumpli ${here ? 'here' : ''}"><button class="linkbtn grow" data-act="fjump" data-i="run"><span class="t">${L.run.alt === 'test' ? 'Run test' : 'Run'}</span> <span class="small muted">${L.run.completed || L.run.secs ? '✓' : ''}</span></button><div class="row nowrap">${up}${dn}</div></div>`;
+    }
+    const i = +tok.slice(2), it = L.items[i], n = it.rows.filter((r) => r.done).length, here = st && !st.run && st.i === i;
+    return `<div class="li jumpli ${here ? 'here' : ''}"><button class="linkbtn grow" data-act="fjump" data-i="${i}"><span class="t">${esc(EX[it.x].n)}</span> <span class="small muted num">${n}/${it.rows.length}${n === it.rows.length && n ? ' ✓' : ''}</span></button><div class="row nowrap">${up}${dn}</div></div>`;
+  }).join('')}</div></details>`;
   return `${liveHead(L)}${strip}${jump}${body}${k === S.length - 1 || !st ? bwCard(L) : ''}${endCard(L)}`;
 }
 
 export function viewWorkout(M, ui) {
   const L = ui.live;
   if (prefs.focus && L.items.length) return viewFocus(M, ui);
-  const blocks = L.items.map((it, i) => {
+  const ord = orderOf(L);
+  const blocks = ord.map((tok, tokIdx) => {
+    if (tok === 'run') return runBlockHTML(L, tokIdx, ord.length);
+    const i = +tok.slice(2), it = L.items[i]; if (!it) return '';
     const e = EX[it.x]; const done = it.rows.length && it.rows.every((r) => r.done);
     const rows = (it.wrows || []).map((_, j) => setRowHTML(ui, it, i, j, true)).join('') + it.rows.map((_, j) => setRowHTML(ui, it, i, j, false)).join('');
     const holds = e.k === 'hold' ? `<div class="row">${it.rows.map((r, j) => (r.done ? '' : holdBtn(it, i, j, false))).filter(Boolean).slice(0, 1).join('')}</div>` : '';
     const alts = (e.alt || []).filter((a) => EX[a]); const test = it.sec === 'test';
-    return `<div class="ex ${it.sec === 'prep' ? 'prep' : ''} ${done ? 'done' : ''}" id="ex-${i}"><div class="spread"><div><div class="eyebrow">${it.sec === 'prep' ? 'Warm-up & prep' : test ? 'Test' : 'Main'}${e.each ? ' · each side' : ''}</div><h3>${esc(e.n)}</h3><div class="small muted num">${test ? `One all-out set${it.last ? ` · last ${it.last}` : ''}` : `Target ${itemLine(it)}${it.sec === 'main' ? ` · stop with ${it.rir} in reserve` : ''}`}</div></div>${statusChip(it.status)}</div>
+    const mv = ord.length > 1 ? `<button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="-1" ${tokIdx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="1" ${tokIdx === ord.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>` : '';
+    return `<div class="ex ${it.sec === 'prep' ? 'prep' : ''} ${done ? 'done' : ''}" id="ex-${i}"><div class="spread"><div><div class="eyebrow">${it.sec === 'prep' ? 'Warm-up & prep' : test ? 'Test' : 'Main'}${e.each ? ' · each side' : ''}</div><h3>${esc(e.n)}</h3><div class="small muted num">${test ? `One all-out set${it.last ? ` · last ${it.last}` : ''}` : `Target ${itemLine(it)}${it.sec === 'main' ? ` · stop with ${it.rir} in reserve` : ''}`}</div></div><div class="row nowrap">${statusChip(it.status)}${mv}</div></div>
       ${howHTML(it.x)}<div class="stack">${rows}</div>${holds}
       ${test ? '' : `<div class="row"><button class="btn sm" data-act="addset" data-i="${i}">+ Set</button><button class="btn sm ghost" data-act="delrow" data-i="${i}">− Set</button>${e.k === 'reps' ? `<button class="btn sm ghost" data-act="repcount" data-i="${i}">Count reps (beta)</button>` : ''}${alts.length ? `<select class="sm" id="swap-${i}" data-ch="swap" data-i="${i}" aria-label="Swap exercise"><option value="">Swap…</option>${alts.map((a) => `<option value="${a}">${esc(EX[a].n)}</option>`).join('')}</select>` : ''}</div>`}</div>`;
   }).join('');
   const R = L.run;
-  return `${liveHead(L)}${L.items.length ? `<div class="progstrip"><span class="small muted">Showing every exercise</span><span style="flex:1"></span>${modeSeg()}</div>` : ''}
-  ${blocks}${runBlockHTML(L)}${bwCard(L)}
+  return `${liveHead(L)}${L.items.length ? `<div class="progstrip"><span class="small muted">Showing every exercise · use ↑/↓ to reorder</span><span style="flex:1"></span>${modeSeg()}</div>` : ''}
+  ${blocks}${bwCard(L)}
   ${L.kind !== 'test' && (L.items.length || (R && R.alt !== 'free')) ? `<section class="card"><label class="f" for="addex">Add exercise<select id="addex" data-ch="addex"><option value="">Choose…</option>${Object.keys(EX).filter((x) => !EX[x].prep).map((x) => `<option value="${x}">${esc(EX[x].n)}</option>`).join('')}</select></label></section>` : ''}
   ${endCard(L)}`;
 }
@@ -350,7 +390,7 @@ export function viewEdit(M, ui) {
 export function viewProgress(M, ui) {
   const ws = M.weeks(12), lbl = ws.map((w) => fmtShort(w.s)), ph = M.phaseInfo(), cur = ws[ws.length - 1];
   const vol = Object.keys(VOL_TARGET).map((g) => { const v = cur.vol[g] || 0, [a, b] = VOL_TARGET[g], mx = 20; return `<div class="hbar"><span>${GROUPS[g]}</span><div class="tr"><s style="left:${(a / mx) * 100}%;width:${((b - a) / mx) * 100}%"></s><i style="width:${Math.min(100, (v / mx) * 100)}%"></i></div><span class="num r">${round1(v)}</span></div>`; }).join('');
-  const xs = ['pullup', 'chinup', 'dip', 'pushup', 'invrow', 'splitsq', 'hipthrust'];
+  const xs = ['pullup', 'chinup', 'dip', 'pushup', 'invrow', 'pike', 'pikeel', 'splitsq', 'hipthrust'];
   const ent = M.histOf(ui.progX).slice(0, 6);
   const bw = M.weighins.map((w) => ({ x: +fromKey(w.d), y: w.kg }));
   const runPts = M.real.filter((s) => s.run && s.run.full && s.run.alt === 'run').slice().reverse().map((s) => ({ x: +new Date(s.date), y: (+s.run.lvl || 0) + 1 }));
@@ -486,9 +526,10 @@ export function holdSheet(ui) {
   const h = ui.hold; if (!h || !ui.live) return '';
   const it = ui.live.items[h.i]; if (!it) return '';
   const left = Math.max(0, h.total - ui.holdElapsed());
+  const sideLabel = h.sides ? ` · Side ${h.side || 1}/2` : '';
   return `<div class="sheet-backdrop"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="Hold timer">
-    <div class="eyebrow">${esc(EX[it.x].n)}${h.w ? ' · warm-up' : ''}</div>
-    <div class="holdring"><span class="big num" id="holdTime">${fmtDur(Math.ceil(left))}</span><span class="small muted" id="holdSub">${h.lead > 0 ? 'Get set…' : `of ${fmtDur(h.total)}`}</span></div>
+    <div class="eyebrow">${esc(EX[it.x].n)}${h.w ? ' · warm-up' : ''}${sideLabel}</div>
+    <div class="holdring"><span class="big num" id="holdTime">${fmtDur(Math.ceil(left))}</span><span class="small muted" id="holdSub">${h.lead > 0 ? (h.side === 2 ? 'Switch sides…' : 'Get set…') : `of ${fmtDur(h.total)}`}</span></div>
     ${demoHTML(it.x, 'mini center')}
     <div class="grid2"><button class="btn" data-act="holdcancel">Cancel</button><button class="btn primary" data-act="holdstop">Stop &amp; save time</button></div>
     <p class="small muted center">The time is saved and the set ticked when the countdown ends.</p></div>`;

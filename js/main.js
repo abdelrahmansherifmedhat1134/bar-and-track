@@ -209,10 +209,11 @@ function syncControls() { if (native.isApp) native.setControls(controlsState(), 
 
 /* ---------------- hold countdown ---------------- */
 function startHold(i, j, w) {
-  const L = store.local.live, it = L.items[i]; const row = w ? it.wrows[j] : it.rows[j];
+  const L = store.local.live, it = L.items[i]; const e = EX[it.x]; const row = w ? it.wrows[j] : it.rows[j];
   const total = Math.max(5, +row.r > 0 && !row.done ? +row.r : V.targetOf(it, j, w));
-  hideRest(); ui.hold = { i, j, w, total, started: Date.now() + 3000, lead: 3, warned: total <= 12, last: -1 }; L.hold = { ...ui.hold }; store.quiet();
-  beep(660, 0.1); speak(`${EX[it.x].n}. ${total} seconds. Starting in 3`); keepAwake(true); renderSheet();
+  const sides = !w && !!e.each && it.sec === 'main';
+  hideRest(); ui.hold = { i, j, w, total, sides, side: 1, rL: null, started: Date.now() + 3000, lead: 3, warned: total <= 12, last: -1 }; L.hold = { ...ui.hold }; store.quiet();
+  beep(660, 0.1); speak(`${e.n}${sides ? ', side 1' : ''}. ${total} seconds. Starting in 3`); keepAwake(true); renderSheet();
 }
 function tickHold() {
   const h = ui.hold; if (!h) return;
@@ -222,14 +223,26 @@ function tickHold() {
   const left = h.total - ui.holdElapsed();
   if (!h.warned && left <= 10) { h.warned = true; speak('10 seconds left'); }
   const s = Math.ceil(left); if (s <= 3 && s > 0 && s !== h.last) { h.last = s; beep(660, 0.08); }
-  if (left <= 0) { beep(1318, 0.4); buzz([200, 80, 200]); speak('Done'); finishHold(h.total); return; }
+  if (left <= 0) {
+    if (h.sides && h.side === 1) {
+      h.side = 2; h.rL = h.total; h.lead = 5; h.started = Date.now() + 5000; h.warned = h.total <= 12; h.last = -1;
+      if (store.local.live) { store.local.live.hold = { ...h }; store.quiet(); }
+      beep(1046, 0.25); buzz([150, 80, 150]); speak('Switch sides. Starting in 5'); sheetHTML = null; renderSheet(); return;
+    }
+    beep(1318, 0.4); buzz([200, 80, 200]); speak('Done'); finishHold(h.total); return;
+  }
   const txt = fmtDur(s); if (el && el.textContent !== txt) el.textContent = txt;
 }
 function finishHold(secs) {
   const h = ui.hold; ui.hold = null; if (store.local.live) { store.local.live.hold = null; store.quiet(); } keepAwake(!!(store.local.live && store.local.live.timer && store.local.live.timer.running)); sheetHTML = null; renderSheet();
   const L = store.local.live; if (!h || !L || secs < 1) { render(); return; }
   const it = L.items[h.i]; const row = h.w ? it.wrows[h.j] : it.rows[h.j];
-  row.r = String(Math.round(secs)); if (!row.done) markDone(h.i, h.j, h.w); else saveLive();
+  const rVal = Math.round(secs);
+  if (h.sides) {
+    if (h.side === 2) { row.rL = String(h.rL ?? rVal); row.rR = String(rVal); row.r = String(Math.min(+row.rL, +row.rR)); }
+    else { row.rL = String(rVal); row.r = String(rVal); }
+  } else { row.r = String(rVal); }
+  if (!row.done) markDone(h.i, h.j, h.w); else saveLive();
 }
 
 /* ---------------- interval / run timer ---------------- */
@@ -296,9 +309,10 @@ function tickTimer() {
 }
 setInterval(() => {
   if (!store.local) return; // still loading
-  tickRest(); tickTimer(); tickHold(); syncControls();
   const L = store.local.live;
-  if (L) document.querySelectorAll('[data-elapsed]').forEach((el) => { const v = fmtDur((Date.now() - L.start) / 1000); if (el.textContent !== v) el.textContent = v; });
+  if (!(L && L.paused)) tickRest();
+  tickTimer(); tickHold(); syncControls();
+  if (L) document.querySelectorAll('[data-elapsed]').forEach((el) => { const v = fmtDur(V.liveElapsedSec(L)); if (el.textContent !== v) el.textContent = v; });
 }, 250);
 document.addEventListener('visibilitychange', () => { if (!store.local) return; syncCues(); syncRestCues(); if (!document.hidden) { tickRest(); tickTimer(); autoSyncIfStale(); } });
 
@@ -307,18 +321,20 @@ function newSessionFromPlan(mode) {
   const c = ui.startCtx, T = TPL[c.tpl], pl = model().planSession(c.tpl, c), now = Date.now();
   return {
     id: gid('s_'), type: 'session', kind: T.kind, tpl: c.tpl, title: T.name + (c.short ? ' (short)' : ''), date: new Date(now).toISOString(), dur: c.short ? 1800 : 3600,
-    mode, pending: mode === 'later', short: c.short, ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, phase: c.phase.key,
-    items: pl.items.map((i) => ({ x: i.x, sec: i.sec, plan: { targets: i.targets, load: i.load }, sets: i.targets.map((t) => ({ r: t, kg: i.load || 0 })) })),
+    mode, pending: mode === 'later', short: c.short, ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, flags: { sh: !!c.sh, kn: !!c.kn }, phase: c.phase.key,
+    items: pl.items.map((i) => ({ x: i.x, sec: i.sec, plan: { targets: i.targets, load: i.load, rir: i.rir }, sets: i.targets.map((t) => ({ r: t, kg: i.load || 0 })) })),
     run: pl.run ? { alt: pl.run.alt, full: pl.run.full, lvl: pl.run.lvl, completed: mode === 'quick' ? 'yes' : null, effort: null } : null
   };
 }
 function goLive() {
   const c = ui.startCtx, T = TPL[c.tpl], test = T.kind === 'test';
   const pl = test ? model().planTest(c) : model().planSession(c.tpl, c);
+  const savedOrder = !test && store.state.profile.order && store.state.profile.order[c.tpl];
   const live = {
-    id: gid('s_'), tpl: c.tpl, kind: T.kind, title: T.name + (c.short ? ' (short)' : ''), start: Date.now(), short: !!c.short, phaseName: test ? 'Guided test' : c.phase.name, phase: c.phase.key,
-    ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, timer: null, cur: null, bw: test ? (ui.testForm && ui.testForm.bw) || '' : undefined,
-    items: pl.items.map((i) => ({ ...i, wrows: (i.warm || []).map((w) => ({ t: w.t, l: w.l, r: '', kg: '', done: false })), rows: Array.from({ length: i.sets }, () => ({ r: '', kg: '', rir: null, done: false })) })),
+    id: gid('s_'), tpl: c.tpl, kind: T.kind, title: T.name + (c.short ? ' (short)' : ''), start: Date.now(), paused: false, pausedAt: 0, pausedMs: 0, short: !!c.short, phaseName: test ? 'Guided test' : c.phase.name, phase: c.phase.key,
+    ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, flags: { sh: !!c.sh, kn: !!c.kn }, timer: null, cur: null, bw: test ? (ui.testForm && ui.testForm.bw) || '' : undefined,
+    order: Array.isArray(savedOrder) && savedOrder.length ? savedOrder.slice() : (pl.order ? pl.order.slice() : undefined),
+    items: pl.items.map((i) => ({ ...i, wrows: (i.warm || []).map((w) => ({ t: w.t, l: w.l, r: '', kg: '', done: false })), rows: Array.from({ length: i.sets }, () => ({ r: '', kg: '', rL: '', rR: '', rir: null, done: false })) })),
     run: pl.run ? { ...pl.run, completed: null, effort: null, gpsOn: test ? gps.supported() : !!pl.run.full && pl.run.alt === 'run' } : null
   };
   ui.startCtx = null; ui.testForm = null; store.setLocal({ live }); requestPersistence(); go('workout');
@@ -335,9 +351,11 @@ function finishLive() {
   if (L.kind === 'test') { finishTest(L); return; }
   const items = L.items.map((it) => {
     const o = {
-      x: it.x, sec: it.sec, plan: { targets: it.targets, load: it.load },
+      x: it.x, sec: it.sec, plan: { targets: it.targets, load: it.load, rir: it.rir },
       sets: it.rows.map((r, j) => ({ r, j })).filter(({ r }) => r.done).map(({ r, j }) => {
         const z = { r: r.r === '' ? (it.targets[j] ?? it.targets[0]) : +r.r, kg: r.kg === '' ? (it.load || 0) : +r.kg };
+        if (r.rL !== '' && r.rL != null) z.rL = +r.rL;
+        if (r.rR !== '' && r.rR != null) z.rR = +r.rR;
         if (r.rir != null && r.rir !== '') z.rir = +r.rir; return z;
       })
     };
@@ -349,10 +367,10 @@ function finishLive() {
   const R = L.run;
   const ranSomething = R && (R.completed && R.completed !== 'no' || (R.gps && R.gps.km > 0) || R.secs > 60);
   if (!items.length && !ranSomething) { toast('Tick at least one set (or do the run) before finishing.'); return; }
-  const dur = Math.round((Date.now() - L.start) / 1000);
+  const dur = Math.round(V.liveElapsedSec(L));
   const rec = {
     id: L.id, type: 'session', kind: L.kind, tpl: L.tpl, title: L.title, date: new Date(L.start).toISOString(), dur: L.tpl === 'F' && R && R.secs ? R.secs : dur,
-    mode: 'live', pending: false, short: L.short, ready: L.ready, fasted: !!L.fasted, phase: L.phase, items,
+    mode: 'live', pending: false, short: L.short, ready: L.ready, fasted: !!L.fasted, flags: L.flags || { sh: false, kn: false }, phase: L.phase, items,
     run: R ? { alt: R.alt, full: R.full, lvl: R.lvl, completed: R.alt === 'free' ? 'yes' : (R.completed || 'no'), effort: R.effort, ...(R.gps ? { gps: R.gps } : {}) } : null
   };
   if (gps.watchId != null) gps.stop(0);
@@ -519,6 +537,31 @@ document.addEventListener('click', (e) => {
     case 'tstop': arm(b, () => { const t = L.timer; finishTimer(t.mode === 'phases' ? (t.idx >= t.phases.length - 1 ? 'yes' : 'part') : 'yes'); if (L.timer && L.timer.mode === 'phases') L.timer = null; saveLive(); go('workout'); }); break;
     case 'tback': L.timer = null; native.cancelCues(); saveLive(); go('workout'); break;
     case 'wfinish': finishLive(); break;
+    case 'wpause': {
+      if (!L) break;
+      if (L.paused) {
+        const dt = Date.now() - (L.pausedAt || Date.now());
+        L.pausedMs = (L.pausedMs || 0) + dt;
+        L.paused = false; L.pausedAt = 0;
+        if (L.pausedRestLeft > 0) { startRest(L.pausedRestLeft, L.pausedRestLbl || 'Rest'); L.pausedRestLeft = 0; }
+        toast('Workout resumed.');
+      } else {
+        L.paused = true; L.pausedAt = Date.now();
+        if (restEnd > Date.now()) { L.pausedRestLeft = Math.ceil((restEnd - Date.now()) / 1000); L.pausedRestLbl = $('#restLbl').textContent || 'Rest'; restEnd = 0; $('#restbar').hidden = true; native.cancelCues('rest'); }
+        toast('Workout paused.');
+      }
+      saveLive(); break;
+    }
+    case 'moveex': {
+      if (!L) break;
+      const ord = V.orderOf(L).slice();
+      const idx = ord.indexOf(d.tok), to = idx + (+d.dir);
+      if (idx < 0 || to < 0 || to >= ord.length) break;
+      [ord[idx], ord[to]] = [ord[to], ord[idx]];
+      L.order = ord; L.cur = null;
+      if (L.tpl && L.tpl !== 'T' && L.tpl !== 'F') store.updateProfile({ order: { ...(store.state.profile.order || {}), [L.tpl]: ord } });
+      saveLive(); break;
+    }
     case 'wdiscard': arm(b, discardLive); break;
     case 'rest': if (d.v === 'skip') hideRest(); else restAdd(+d.v); break;
     case 'cidone': {
@@ -593,7 +636,15 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const t = e.target, k = t.dataset.in; if (!k) return; const d = t.dataset, L = store.local.live;
-  if ((k === 'setr' || k === 'setkg') && L) { const it = L.items[+d.i]; const row = d.w === '1' ? it.wrows[+d.j] : it.rows[+d.j]; if (row) { row[k === 'setr' ? 'r' : 'kg'] = t.value; store.quiet(); } }
+  if ((k === 'setr' || k === 'setkg' || k === 'setl' || k === 'setr2') && L) {
+    const it = L.items[+d.i]; const row = d.w === '1' ? it.wrows[+d.j] : it.rows[+d.j];
+    if (row) {
+      const f = k === 'setr' ? 'r' : k === 'setkg' ? 'kg' : k === 'setl' ? 'rL' : 'rR';
+      row[f] = t.value;
+      if ((k === 'setl' || k === 'setr2') && row.rL !== '' && row.rR !== '') row.r = String(Math.min(+row.rL, +row.rR));
+      store.quiet();
+    }
+  }
   else if (k === 'livebw' && L) { L.bw = t.value; store.quiet(); }
   else if (k === 'test' && ui.testForm) ui.testForm[d.f] = t.value;
   else if (k === 'cinotes' && ui.checkin) { ui.checkin.post = ui.checkin.post || {}; ui.checkin.post.notes = t.value; }
@@ -615,7 +666,7 @@ document.addEventListener('change', (e) => {
       Object.assign(it, { x: t.value, targets: p.targets, load: p.load, status: p.status, rir: p.rir });
       if (it.sec === 'main') it.wrows = rampUp(t.value, p).map((w) => ({ t: w.t, l: w.l, r: '', kg: '', done: false })); it.rows.forEach((r) => { if (!r.done) { r.r = ''; r.kg = ''; } }); t.value = ''; saveLive();
     } break;
-    case 'addex': if (t.value && L) { const p = model().presc(t.value, 3, { phase: model().phaseInfo(), zone: 'green', short: L.short }); L.items.push({ ...p, sec: 'main', base: t.value, rows: Array.from({ length: p.sets }, () => ({ r: '', kg: '', rir: null, done: false })) }); t.value = ''; saveLive(); } break;
+    case 'addex': if (t.value && L) { const p = model().presc(t.value, 3, { phase: model().phaseInfo(), zone: 'green', short: L.short }); const ni = L.items.length; L.items.push({ ...p, sec: 'main', base: t.value, rows: Array.from({ length: p.sets }, () => ({ r: '', kg: '', rL: '', rR: '', rir: null, done: false })) }); L.order = [...V.orderOf(L), 'i:' + ni]; t.value = ''; saveLive(); } break;
     case 'gpson': if (L && L.run) { L.run.gpsOn = t.checked; if (L.timer && L.timer.running) { if (t.checked && gps.watchId == null) gps.start(); if (!t.checked && gps.watchId != null) { const s = gps.stop(timerRunSeconds()); if (s && s.km) L.run.gps = s; } } saveLive(); } break;
     case 'pref': setPref(d.k, t.checked); if (d.k === 'voice' && t.checked) speak('Voice cues on.'); render(); break;
     case 'planday': { const plan = { ...P.plan }; if (t.value) plan[d.d] = t.value; else delete plan[d.d]; store.updateProfile({ plan }); break; }
