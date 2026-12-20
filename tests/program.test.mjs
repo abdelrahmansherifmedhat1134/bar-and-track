@@ -117,8 +117,8 @@ test('pacePlan ignores glitched GPS runs and eases target when effort is high', 
 });
 
 test('Shoulder + Neck Care rotates through 3 distinct routines with realistic durations', () => {
-  assert.equal(TPL.S.fullMin, 20);
-  assert.equal(TPL.S.shortMin, 10);
+  assert.equal(TPL.S.fullMin, 45);
+  assert.equal(TPL.S.shortMin, 20);
   const M0 = createModel(mkState(), NOW);
   const p0 = M0.planSession('S', M0.ctxFor('S'));
   const M1 = createModel(mkState({ records: [sess(1, { tpl: 'S' })] }), NOW);

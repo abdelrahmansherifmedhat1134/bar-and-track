@@ -145,7 +145,7 @@ export const TPL = {
     prep: [['thorrot', 1], ['ytw', 1], ['chintuck', 1]],
     main: [['backext', 2], ['deadbug', 2], ['birddog', 2], ['sideplank', 2]], fin: false, run: true,
     why: 'Main running session: build to 30 minutes of continuous easy running, then add time. Finish with spine and core work.' },
-  S: { name: 'Shoulder + Neck Care', short: 'Mobility', kind: 'str', optional: true, fullMin: 20, shortMin: 10,
+  S: { name: 'Shoulder + Neck Care', short: 'Mobility', kind: 'str', optional: true, fullMin: 45, shortMin: 20,
     prep: [['genwarm', 1]],
     main: [['chintuck', 2], ['thorrot', 2], ['passthru', 2], ['hangdead', 2], ['catcow', 2], ['necktilt', 2]],
     cycles: [
