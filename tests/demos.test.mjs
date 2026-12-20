@@ -6,7 +6,10 @@ const { DEMOS, hasDemo, _solveSide, _poseAt, _timeline } = await import('../js/d
 const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 test('every exercise has a demo', () => {
-  for (const x of Object.keys(EX)) assert.ok(hasDemo(x), `no demo for ${x}`);
+  for (const [x, e] of Object.entries(EX)) {
+    if (e.noDemo) continue;
+    assert.ok(hasDemo(x), `no demo for ${x}`);
+  }
   for (const k of ['pull', 'dip', 'push', 'row']) assert.ok(hasDemo(k));
 });
 

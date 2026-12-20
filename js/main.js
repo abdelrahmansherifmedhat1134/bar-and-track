@@ -347,8 +347,9 @@ document.addEventListener('visibilitychange', () => { if (!store.local) return; 
 /* ---------------- sessions ---------------- */
 function newSessionFromPlan(mode) {
   const c = ui.startCtx, T = TPL[c.tpl], pl = model().planSession(c.tpl, c), now = Date.now();
+  const durMin = c.short ? (T.shortMin || 30) : (T.fullMin || 60);
   return {
-    id: gid('s_'), type: 'session', kind: T.kind, tpl: c.tpl, title: T.name + (c.short ? ' (short)' : ''), date: new Date(now).toISOString(), dur: c.short ? 1800 : 3600,
+    id: gid('s_'), type: 'session', kind: T.kind, tpl: c.tpl, title: (pl.cycleName ? `${T.name} · ${pl.cycleName}` : T.name) + (c.short ? ' (short)' : ''), date: new Date(now).toISOString(), dur: durMin * 60,
     mode, pending: mode === 'later', short: c.short, ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, flags: { sh: !!c.sh, kn: !!c.kn }, phase: c.phase.key,
     items: pl.items.map((i) => ({ x: i.x, sec: i.sec, plan: { targets: i.targets, load: i.load, rir: i.rir }, sets: i.targets.map((t) => ({ r: t, kg: i.load || 0 })) })),
     run: pl.run ? { alt: pl.run.alt, full: pl.run.full, lvl: pl.run.lvl, completed: mode === 'quick' ? 'yes' : null, effort: null } : null
@@ -357,12 +358,13 @@ function newSessionFromPlan(mode) {
 function goLive() {
   const c = ui.startCtx, T = TPL[c.tpl], test = T.kind === 'test';
   const pl = test ? model().planTest(c) : model().planSession(c.tpl, c);
-  const savedOrder = !test && store.state.profile.order && store.state.profile.order[c.tpl];
+  const savedOrder = !test && !(T.cycles && T.cycles.length) && store.state.profile.order && store.state.profile.order[c.tpl];
   const live = {
-    id: gid('s_'), tpl: c.tpl, kind: T.kind, title: T.name + (c.short ? ' (short)' : ''), start: Date.now(), paused: false, pausedAt: 0, pausedMs: 0, short: !!c.short, phaseName: test ? 'Guided test' : c.phase.name, phase: c.phase.key,
+    id: gid('s_'), tpl: c.tpl, kind: T.kind, title: (pl.cycleName ? `${T.name} · ${pl.cycleName}` : T.name) + (c.short ? ' (short)' : ''), start: Date.now(), paused: false, pausedAt: 0, pausedMs: 0, short: !!c.short, phaseName: test ? 'Guided test' : c.phase.name, phase: c.phase.key,
     ready: c.rd && c.rd.score ? { ...c.rd } : null, fasted: !!c.fasted, flags: { sh: !!c.sh, kn: !!c.kn }, timer: null, cur: null, bw: test ? (ui.testForm && ui.testForm.bw) || '' : undefined,
+    cycleIdx: pl.cycleIdx,
     order: Array.isArray(savedOrder) && savedOrder.length ? savedOrder.slice() : (pl.order ? pl.order.slice() : undefined),
-    items: pl.items.map((i) => ({ ...i, wrows: (i.warm || []).map((w) => ({ t: w.t, l: w.l, r: '', kg: '', done: false })), rows: Array.from({ length: i.sets }, () => ({ r: '', kg: '', rL: '', rR: '', rir: null, done: false })) })),
+    items: pl.items.map((i) => ({ ...i, wrows: (i.warm || []).map((w) => ({ t: w.t, l: w.l, r: '', kg: '', done: false })), rows: Array.from({ length: i.sets }, () => ({ r: '', kg: '', rL: '', rR: '', rir: null, effort: null, done: false })) })),
     run: pl.run ? { ...pl.run, completed: null, effort: null, gpsOn: test ? gps.supported() : !!pl.run.full && pl.run.alt === 'run' } : null
   };
   ui.startCtx = null; ui.testForm = null; store.setLocal({ live }); requestPersistence(); go('workout');
@@ -385,7 +387,9 @@ function finishLive() {
         const z = { r: r.r === '' ? (it.targets[j] ?? it.targets[0]) : +r.r, kg: r.kg === '' ? (it.load || 0) : +r.kg };
         if (r.rL !== '' && r.rL != null) z.rL = +r.rL;
         if (r.rR !== '' && r.rR != null) z.rR = +r.rR;
-        if (r.rir != null && r.rir !== '') z.rir = +r.rir; return z;
+        if (r.rir != null && r.rir !== '') z.rir = +r.rir;
+        if (r.effort) z.effort = r.effort;
+        return z;
       })
     };
     // Ramp-up sets are kept apart from `sets`, so progress, volume and e1RM never count them.
@@ -545,6 +549,7 @@ document.addEventListener('click', (e) => {
     case 'diag': native.diagnose().then((r) => { ui.diag = r; render(); }); break;
     case 'fastday': { const v = +d.v, cur = store.state.profile.fastDays || []; store.updateProfile({ fastDays: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v].sort() }); break; }
     case 'rir': { const r = L.items[+d.i].rows[+d.j]; r.rir = +d.v; ui.rirAsk = null; saveLive(); break; }
+    case 'eff': { const r = L.items[+d.i].rows[+d.j]; r.effort = d.v; ui.rirAsk = null; saveLive(); break; }
     case 'riredit': ui.rirAsk = { i: +d.i, j: +d.j }; render(); break;
     case 'addset': L.items[+d.i].rows.push({ r: '', kg: '', rir: null, done: false }); saveLive(); break;
     case 'delrow': { const it = L.items[+d.i]; if (it.rows.length > 1 && !it.rows[it.rows.length - 1].done) it.rows.pop(); saveLive(); break; }

@@ -116,6 +116,21 @@ test('pacePlan ignores glitched GPS runs and eases target when effort is high', 
   assert.equal(pp.stage, 'base');
 });
 
+test('Shoulder + Neck Care rotates through 3 distinct routines with realistic durations', () => {
+  assert.equal(TPL.S.fullMin, 20);
+  assert.equal(TPL.S.shortMin, 10);
+  const M0 = createModel(mkState(), NOW);
+  const p0 = M0.planSession('S', M0.ctxFor('S'));
+  const M1 = createModel(mkState({ records: [sess(1, { tpl: 'S' })] }), NOW);
+  const p1 = M1.planSession('S', M1.ctxFor('S'));
+  const M2 = createModel(mkState({ records: [sess(1, { tpl: 'S' }), sess(3, { tpl: 'S' })] }), NOW);
+  const p2 = M2.planSession('S', M2.ctxFor('S'));
+  assert.equal(p0.cycleIdx, 0); assert.equal(p1.cycleIdx, 1); assert.equal(p2.cycleIdx, 2);
+  assert.notDeepEqual(p0.items.map((i) => i.x), p1.items.map((i) => i.x));
+  assert.notDeepEqual(p1.items.map((i) => i.x), p2.items.map((i) => i.x));
+  assert.ok(p0.items.filter((i) => i.sec === 'main').every((i) => EX[i.x].noDemo && EX[i.x].mob));
+});
+
 test('RIR: grinding blocks the weight jump, easy sets jump faster', () => {
   const start = dayKey(addDays(NOW, -35));
   const mk = (sets) => createModel(mkState({ profile: { programStart: start }, records: [sess(2, { items: [{ x: 'dip', sec: 'main', sets }] })] }), NOW);

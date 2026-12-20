@@ -19,10 +19,12 @@ function statusChip(st) {
     : st === 'grind' ? '<span class="chip warn">Hold weight</span>' : st === 'stall' ? '<span class="chip warn">Plateau</span>' : st === 'new' ? '<span class="chip">First time</span>' : '';
 }
 function chips(act, val, n, labels, extra = '') { return `<div class="chips" style="--n:${n}" role="group">${Array.from({ length: n }, (_, k) => { const v = labels ? labels[k][0] : k + 1; const on = String(val) === String(v); return `<button type="button" class="${on ? 'on' : ''}" data-act="${act}" data-v="${v}" aria-pressed="${on}"${extra}>${labels ? esc(labels[k][1]) : k + 1}</button>`; }).join('')}</div>`; }
-export const demoHTML = (x, cls = '') => `<div class="demo ${cls}" data-ex="${x}"></div>`;
+export const demoHTML = (x, cls = '') => (EX[x] && EX[x].noDemo ? '' : `<div class="demo ${cls}" data-ex="${x}"></div>`);
+const usesEffort = (x) => !!(EX[x] && (EX[x].k === 'hold' || EX[x].mob));
+const EFF_LBL = { easy: 'Easy', mod: 'Moderate', hard: 'Hard' };
 const cuesHTML = (x) => `<ol class="cues">${EX[x].cues.map((c) => `<li>${esc(c)}</li>`).join('')}</ol>${EX[x].knee ? '<p class="small muted">Knee: no pivoting or jumping. Stop at any instability.</p>' : ''}`;
 const videoLink = (x) => `<a class="demolink" href="${demoUrl(x)}" target="_blank" rel="noopener">More demo videos ↗</a>`;
-const howHTML = (x, open = false) => `<details class="how" data-key="how-${x}"${open ? ' open' : ''}><summary>How to do it</summary><div class="howbody">${demoHTML(x)}<div>${cuesHTML(x)}${videoLink(x)}</div></div></details>`;
+const howHTML = (x, open = false) => `<details class="how" data-key="how-${x}"${open || (EX[x] && EX[x].noDemo) ? ' open' : ''}><summary>How to do it</summary><div class="howbody">${demoHTML(x)}<div>${cuesHTML(x)}${videoLink(x)}</div></div></details>`;
 function noteHTML(n, M) {
   const btn = n.btn ? `<div class="row"><button class="btn sm" data-act="${n.btn[1]}" data-id="${esc(n.btn[2])}">${esc(n.btn[0])}</button></div>` : '';
   const weigh = n.weigh ? `<div class="row"><div class="inl" style="width:130px"><input id="wIn" class="num" type="number" step="0.1" min="30" max="200" inputmode="decimal" aria-label="Bodyweight in kg" placeholder="${M.bwAt(Date.now())}"><em>kg</em></div><button class="btn sm" data-act="weigh">Save</button></div>` : '';
@@ -133,8 +135,8 @@ export function viewStart(M, ui) {
     ${c.fasted ? '<p class="small muted">Logged as a fasting day so you can compare later. Best after iftar (about 1.5–2 h after eating); before iftar keep it easy and skip the run.</p>' : ''}
     ${zone ? `<div class="note ${zt[zone][0]}"><b>Readiness ${c.rd.score.toFixed(1)}/5</b><span class="small">${zt[zone][1]}</span></div>` : ''}
     ${c.sh ? '<p class="small muted">Shoulder flag: dips and pike push-ups become push-ups, no added weight on pulling or pushing today.</p>' : ''}${c.kn ? '<p class="small muted">Knee flag: split squats, step-ups and box squats are removed; the run becomes a brisk walk.</p>' : ''}</section>
-  <section class="card"><div class="spread"><h3>Today's plan</h3><div class="seg"><button class="${c.short ? '' : 'on'}" data-act="short" data-v="0" aria-pressed="${!c.short}">Full · 60 min</button><button class="${c.short ? 'on' : ''}" data-act="short" data-v="1" aria-pressed="${c.short}">Short · 30 min</button></div></div>
-    <div class="list">${pl.items.map((i) => `<div class="li"><div><div class="t">${esc(EX[i.x].n)}${i.sec === 'prep' ? ' <span class="chip">prep</span>' : ''}</div><div class="s num">${itemLine(i)}${i.sec === 'main' ? ` · ${i.rir} in reserve` : ''}</div></div>${statusChip(i.status)}</div>`).join('')}
+  <section class="card"><div class="spread"><h3>Today's plan${pl.cycleName ? ` · ${esc(pl.cycleName)}` : ''}</h3><div class="seg"><button class="${c.short ? '' : 'on'}" data-act="short" data-v="0" aria-pressed="${!c.short}">Full · ${T.fullMin || 60} min</button><button class="${c.short ? 'on' : ''}" data-act="short" data-v="1" aria-pressed="${c.short}">Short · ${T.shortMin || 30} min</button></div></div>
+    <div class="list">${pl.items.map((i) => `<div class="li"><div><div class="t">${esc(EX[i.x].n)}${i.sec === 'prep' ? ' <span class="chip">prep</span>' : ''}</div><div class="s num">${itemLine(i)}${i.sec === 'main' && !usesEffort(i.x) ? ` · ${i.rir} in reserve` : ''}</div></div>${statusChip(i.status)}</div>`).join('')}
     ${pl.run ? `<div class="li"><div><div class="t">${pl.run.alt === 'walk' ? 'Walk' : `Run-walk · level ${pl.run.lvl + 1}`}</div><div class="s">${esc(pl.run.desc)}</div></div></div>` : ''}</div></section>
   <section class="card"><h3>How do you want to log it?</h3>
     <button class="btn primary wide" data-act="golive">Log live, set by set</button>
@@ -224,7 +226,7 @@ function setRowHTML(ui, it, i, j, w) {
       ${showKg ? `<div class="inl"><input class="num" type="number" inputmode="decimal" step="0.5" min="0" max="200" id="k-${id}" aria-label="${w ? 'Warm-up set' : `Set ${j + 1}`} added kg" placeholder="${w ? r.l : it.load || 0}" value="${esc(r.kg)}" data-in="setkg" data-i="${i}" data-j="${j}"${W}><em>+kg</em></div>` : ''}
       <button class="check ${r.done ? 'on' : ''}" aria-label="${w ? 'Warm-up set' : `Set ${j + 1}`} done" aria-pressed="${r.done}" data-act="setdone" data-i="${i}" data-j="${j}"${W}>${CHECK}</button>
       ${lrHtml}
-      ${askRir ? `<div class="rirask"><span class="small">Reps left in the tank?</span>${chips('rir', r.rir, 5, [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4+']], ` data-i="${i}" data-j="${j}"`)}</div>` : !w && r.done && r.rir != null && r.rir !== '' && it.sec === 'main' ? `<button class="rirtag" data-act="riredit" data-i="${i}" data-j="${j}">${r.rir} left</button>` : ''}</div>${w && j === nW - 1 ? '<div class="small muted warmnote">Warm-up sets are not counted in your progress.</div>' : ''}`;
+      ${askRir ? (usesEffort(it.x) ? `<div class="rirask"><span class="small">How did that feel?</span>${chips('eff', r.effort, 3, [['easy', 'Easy'], ['mod', 'Moderate'], ['hard', 'Hard']], ` data-i="${i}" data-j="${j}"`)}</div>` : `<div class="rirask"><span class="small">Reps left in the tank?</span>${chips('rir', r.rir, 5, [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4+']], ` data-i="${i}" data-j="${j}"`)}</div>`) : !w && r.done && it.sec === 'main' && (usesEffort(it.x) ? r.effort : (r.rir != null && r.rir !== '')) ? `<button class="rirtag" data-act="riredit" data-i="${i}" data-j="${j}">${usesEffort(it.x) ? EFF_LBL[r.effort] || r.effort : `${r.rir} left`}</button>` : ''}</div>${w && j === nW - 1 ? '<div class="small muted warmnote">Warm-up sets are not counted in your progress.</div>' : ''}`;
 }
 function runBlockHTML(L, tokIdx = -1, tokLen = 0) {
   const R = L.run; if (!R) return '';
@@ -257,10 +259,14 @@ function viewFocus(M, ui) {
   let body;
   if (rest > 0) {
     const nx = st;
-    const ask = ui.rirAsk && L.items[ui.rirAsk.i] ? L.items[ui.rirAsk.i].rows[ui.rirAsk.j] : null;
+    const askIt = ui.rirAsk && L.items[ui.rirAsk.i] ? L.items[ui.rirAsk.i] : null;
+    const ask = askIt ? askIt.rows[ui.rirAsk.j] : null;
+    const askBlock = ask ? (usesEffort(askIt.x)
+      ? `<div class="rirask"><span class="small">That set: how did it feel?</span>${chips('eff', ask.effort, 3, [['easy', 'Easy'], ['mod', 'Moderate'], ['hard', 'Hard']], ` data-i="${ui.rirAsk.i}" data-j="${ui.rirAsk.j}"`)}</div>`
+      : `<div class="rirask"><span class="small">That set: reps left in the tank?</span>${chips('rir', ask.rir, 5, [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4+']], ` data-i="${ui.rirAsk.i}" data-j="${ui.rirAsk.j}"`)}</div>`) : '';
     body = `<section class="card restcard" aria-live="polite"><div class="eyebrow">Rest</div><div class="big num" id="focusRest">${fmtDur(Math.ceil(rest))}</div>
       <div class="row center"><button class="btn sm" data-act="rest" data-v="-15">−15 s</button><button class="btn sm" data-act="rest" data-v="30">+30 s</button><button class="btn sm primary" data-act="rest" data-v="skip">Skip rest</button></div>
-      ${ask ? `<div class="rirask"><span class="small">That set: reps left in the tank?</span>${chips('rir', ask.rir, 5, [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4+']], ` data-i="${ui.rirAsk.i}" data-j="${ui.rirAsk.j}"`)}</div>` : ''}
+      ${askBlock}
       <div class="nextup"><span class="eyebrow">Next up</span>${nx && !nx.run ? `<div class="nextrow">${demoHTML(L.items[nx.i].x, 'mini')}<div><b>${esc(stepLabel(L, nx, false))}</b><div class="small muted num">${esc(stepLabel(L, nx).split(' · ').slice(1).join(' · ') || '')}</div></div></div>` : `<b>${esc(stepLabel(L, nx))}</b>`}</div></section>`;
   } else if (!st) {
     body = `<section class="card center"><h3>Everything is ticked</h3><p class="small muted">Finish to save the session.</p></section>`;
@@ -271,7 +277,7 @@ function viewFocus(M, ui) {
     const nItems = L.items.length, test = it.sec === 'test';
     const showKg = loadable(it.x) && !test;
     const tgt = targetOf(it, j, st.w), kg = st.w ? r.l : it.load;
-    const tline = test ? `One all-out set. Count clean reps only.${it.last ? ` Last test: ${it.last}.` : ''}` : e.timer ? `${fmtDur(tgt)} easy` : `${tgt}${e.k === 'hold' ? ' s' : ' reps'}${e.each ? ' each side' : ''}${kg > 0 ? ` @ +${kg} kg` : ''}${!st.w && it.sec === 'main' ? ` · stop with ${it.rir} in reserve` : ''}`;
+    const tline = test ? `One all-out set. Count clean reps only.${it.last ? ` Last test: ${it.last}.` : ''}` : e.timer ? `${fmtDur(tgt)} easy` : `${tgt}${e.k === 'hold' ? ' s' : ' reps'}${e.each ? ' each side' : ''}${kg > 0 ? ` @ +${kg} kg` : ''}${!st.w && it.sec === 'main' && !usesEffort(it.x) ? ` · stop with ${it.rir} in reserve` : ''}`;
     const setTxt = st.w ? `Warm-up set ${j + 1} of ${it.wrows.length}` : test ? 'Max test' : `Set ${j + 1} of ${it.rows.length}`;
     const alts = (e.alt || []).filter((a) => EX[a]);
     body = `<section class="card focus ${st.w ? 'is-warm' : ''}" id="focusCard">
@@ -320,7 +326,7 @@ export function viewWorkout(M, ui) {
     const holds = e.k === 'hold' ? `<div class="row">${it.rows.map((r, j) => (r.done ? '' : holdBtn(it, i, j, false))).filter(Boolean).slice(0, 1).join('')}</div>` : '';
     const alts = (e.alt || []).filter((a) => EX[a]); const test = it.sec === 'test';
     const mv = ord.length > 1 ? `<button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="-1" ${tokIdx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="btn sm ghost" data-act="moveex" data-tok="${tok}" data-dir="1" ${tokIdx === ord.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>` : '';
-    return `<div class="ex ${it.sec === 'prep' ? 'prep' : ''} ${done ? 'done' : ''}" id="ex-${i}"><div class="spread"><div><div class="eyebrow">${it.sec === 'prep' ? 'Warm-up & prep' : test ? 'Test' : 'Main'}${e.each ? ' · each side' : ''}</div><h3>${esc(e.n)}</h3><div class="small muted num">${test ? `One all-out set${it.last ? ` · last ${it.last}` : ''}` : `Target ${itemLine(it)}${it.sec === 'main' ? ` · stop with ${it.rir} in reserve` : ''}`}</div></div><div class="row nowrap">${statusChip(it.status)}${mv}</div></div>
+    return `<div class="ex ${it.sec === 'prep' ? 'prep' : ''} ${done ? 'done' : ''}" id="ex-${i}"><div class="spread"><div><div class="eyebrow">${it.sec === 'prep' ? 'Warm-up & prep' : test ? 'Test' : 'Main'}${e.each ? ' · each side' : ''}</div><h3>${esc(e.n)}</h3><div class="small muted num">${test ? `One all-out set${it.last ? ` · last ${it.last}` : ''}` : `Target ${itemLine(it)}${it.sec === 'main' && !usesEffort(it.x) ? ` · stop with ${it.rir} in reserve` : ''}`}</div></div><div class="row nowrap">${statusChip(it.status)}${mv}</div></div>
       ${howHTML(it.x)}<div class="stack">${rows}</div>${holds}
       ${test ? '' : `<div class="row"><button class="btn sm" data-act="addset" data-i="${i}">+ Set</button><button class="btn sm ghost" data-act="delrow" data-i="${i}">− Set</button>${e.k === 'reps' ? `<button class="btn sm ghost" data-act="repcount" data-i="${i}">Count reps (beta)</button>` : ''}${alts.length ? `<select class="sm" id="swap-${i}" data-ch="swap" data-i="${i}" aria-label="Swap exercise"><option value="">Swap…</option>${alts.map((a) => `<option value="${a}">${esc(EX[a].n)}</option>`).join('')}</select>` : ''}</div>`}</div>`;
   }).join('');

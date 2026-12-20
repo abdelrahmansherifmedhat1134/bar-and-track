@@ -118,7 +118,8 @@ export function createModel(state, now = Date.now()) {
     if (e.prep) {
       const sets = ctx.short ? 1 : n; const h = histOf(x)[0];
       const t = h ? clamp(Math.max(...h.reps), e.lo, e.hi) : e.lo;
-      return { x, sets, targets: Array(sets).fill(t), load: 0, status: '', rir: 3, prep: true };
+      const isMob = !!e.mob;
+      return { x, sets, targets: Array(sets).fill(t), load: 0, status: '', rir: 3, prep: !isMob, mob: isMob };
     }
     let sets = n;
     if (ph.key === 'reentry') sets = Math.max(2, n - 1);
@@ -251,9 +252,16 @@ export function createModel(state, now = Date.now()) {
 
   function planSession(tid, ctx) {
     const T = TPL[tid]; const items = [];
+    let cycleIdx = null, cycleName = '';
+    let baseMain = T.main || [];
+    if (T.cycles && T.cycles.length) {
+      cycleIdx = ctx.cycleIdx != null ? ctx.cycleIdx : (real.filter((s) => s.tpl === tid).length % T.cycles.length);
+      const cyc = T.cycles[cycleIdx % T.cycles.length];
+      cycleName = cyc.name; baseMain = cyc.main;
+    }
     let prep = T.prep || []; if (ctx.short) prep = prep.slice(0, 2);
     for (const [b, n] of prep) items.push({ ...presc(b, n, ctx), sec: 'prep' });
-    let main = (T.main || []).map(([b, n]) => [vx(b), n, b]);
+    let main = baseMain.map(([b, n]) => [vx(b), n, b]);
     if (ctx.sh) {
       const used = new Set();
       main = main.map(([x, n, b]) => {
@@ -287,7 +295,7 @@ export function createModel(state, now = Date.now()) {
     const defaultOrder = [];
     if (run) defaultOrder.push('run');
     items.forEach((_, idx) => defaultOrder.push('i:' + idx));
-    return { items, run, order: defaultOrder };
+    return { items, run, order: defaultOrder, cycleIdx, cycleName };
   }
   /** Guided test day: warm-up, one all-out set per test (3–4 min apart), then the run test. */
   function planTest(ctx) {
