@@ -56,13 +56,51 @@ test('build: double progression adds reps, then belt weight', () => {
   let M = mk([{ r: 8, kg: 0 }, { r: 7, kg: 0 }, { r: 7, kg: 0 }, { r: 6, kg: 0 }]);
   assert.equal(M.phaseInfo().key, 'build');
   let p = M.presc('pullup', 4, { phase: M.phaseInfo(), zone: 'green' });
-  assert.deepEqual(p.targets, [9, 8, 8, 7]); assert.equal(p.load, 0);
+  assert.deepEqual(p.targets, [8, 7, 7, 7]); assert.equal(p.load, 0);
+  // Only 2 sets logged out of 4 must NOT trigger load+
+  M = mk([{ r: 12, kg: 0 }, { r: 12, kg: 0 }]);
+  p = M.presc('pullup', 4, { phase: M.phaseInfo(), zone: 'green' });
+  assert.notEqual(p.status, 'load+');
+  // All 4 sets at top triggers +2.5 kg and scaled reps (not dropping to wlo=5)
   M = mk([{ r: 12, kg: 0 }, { r: 12, kg: 0 }, { r: 12, kg: 0 }, { r: 12, kg: 0 }]);
   p = M.presc('pullup', 4, { phase: M.phaseInfo(), zone: 'green' });
-  assert.equal(p.status, 'load+'); assert.equal(p.load, 5); assert.deepEqual(p.targets, [5, 5, 5, 5]);
-  M = mk([{ r: 8, kg: 5 }, { r: 8, kg: 5 }, { r: 8, kg: 5 }]);
+  assert.equal(p.status, 'load+'); assert.equal(p.load, 2.5); assert.ok(p.targets[0] >= 8);
+  // All 4 sets at weighted top triggers +2.5 kg
+  M = mk([{ r: 8, kg: 5 }, { r: 8, kg: 5 }, { r: 8, kg: 5 }, { r: 8, kg: 5 }]);
   p = M.presc('pullup', 4, { phase: M.phaseInfo(), zone: 'green' });
   assert.equal(p.load, 7.5);
+});
+
+test('final-set 0 RIR blocks progression even when mean RIR >= 1', () => {
+  const start = dayKey(addDays(NOW, -35));
+  const M = createModel(mkState({ profile: { programStart: start }, records: [sess(2, { items: [{ x: 'dip', sec: 'main', sets: [{ r: 12, kg: 0, rir: 3 }, { r: 11, kg: 0, rir: 2 }, { r: 10, kg: 0, rir: 2 }, { r: 10, kg: 0, rir: 0 }] }] })] }), NOW);
+  const p = M.presc('dip', 4, { phase: M.phaseInfo(), zone: 'green' });
+  assert.equal(p.status, 'grind');
+});
+
+test('untested exercises progress during re-entry, run defaults first, and TPL.S exists', () => {
+  const start = dayKey(NOW);
+  const M = createModel(mkState({ profile: { programStart: start }, records: [sess(2, { items: [{ x: 'splitsq', sec: 'main', sets: [{ r: 8, kg: 0, rir: 4 }, { r: 8, kg: 0, rir: 4 }] }] })] }), NOW);
+  const p = M.presc('splitsq', 3, { phase: M.phaseInfo(), zone: 'green' });
+  assert.ok(p.targets[0] > 8);
+  const pl = M.planSession('A', M.ctxFor('A'));
+  assert.equal(pl.order[0], 'run');
+  assert.ok(TPL.S && TPL.S.optional);
+});
+
+test('steady training does not falsely trigger Banister spike in early build', () => {
+  const start = dayKey(addDays(NOW, -35));
+  const recs = [];
+  for (let d = 35; d >= 1; d -= 2) recs.push(sess(d, { post: { rpe: 6 }, items: [{ x: 'pullup', sec: 'main', sets: [{ r: 8 }, { r: 8 }, { r: 8 }] }] }));
+  const M = createModel(mkState({ profile: { programStart: start }, records: recs }), NOW);
+  const sig = M.fatigueSignal();
+  assert.ok(!sig || !sig.spike);
+});
+
+test('e1rm uses bwPct and RIR adjustment', () => {
+  const M = createModel(mkState({ records: [{ id: 'w_1', type: 'weigh', d: dayKey(addDays(NOW, -3)), kg: 70 }, sess(1, { items: [{ x: 'pushup', sec: 'main', sets: [{ r: 10, kg: 0, rir: 2 }] }] })] }), NOW);
+  // 70 * 0.65 = 45.5 kg; effReps = 12 → 45.5 * (1 + 12/30) = 63.7 kg
+  assert.ok(Math.abs(M.e1rm('pushup')[0].y - 63.7) < 0.2);
 });
 
 test('RIR: grinding blocks the weight jump, easy sets jump faster', () => {
@@ -106,7 +144,7 @@ test('pending sessions do not drive progression', () => {
 test('knee and shoulder flags swap exercises', () => {
   const M = createModel(mkState({ profile: { programStart: dayKey(NOW) } }), NOW);
   const b = M.planSession('B', M.ctxFor('B', { kn: true }));
-  assert.ok(!b.items.some((i) => EX[i.x].knee)); assert.ok(b.items.some((i) => i.x === 'glutebr'));
+  assert.ok(!b.items.some((i) => EX[i.x].knee)); assert.ok(b.items.some((i) => i.x === 'tke'));
   const c = M.planSession('C', M.ctxFor('C', { sh: true }));
   assert.ok(!c.items.some((i) => i.sec === 'main' && EX[i.x].sh));
   const a = M.planSession('A', M.ctxFor('A', { kn: true }));

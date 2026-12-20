@@ -7,7 +7,7 @@ export const READY = { green: 3.5, yellow: 2.5 };
 export function defaultProfile(now = Date.now()) {
   return {
     age: 21, height: 178, restHR: 65, restMain: 150, restAcc: 75, weekStart: 6,
-    plan: { 6: 'A', 1: 'B', 3: 'C', 5: 'D' }, fastDays: [6, 1, 4], variant: {}, programStart: null, restartedAt: null, deloadWeeks: [],
+    plan: { 6: 'A', 1: 'B', 3: 'C', 5: 'D' }, fastDays: [6, 1, 4], variant: {}, order: {}, programStart: null, restartedAt: null, deloadWeeks: [],
     trainTime: '18:00', morningTime: '08:00', updatedAt: 0, _ts: {}
   };
 }
@@ -82,7 +82,7 @@ export function createModel(state, now = Date.now()) {
     for (let w = 5; w <= week; w++) {
       cw++;
       if (cw === 6 || forced.has(w)) {
-        if (w === week) return { key: 'deload', name: `Deload · block ${block}`, week, rir: 4, block, cw, forced: forced.has(w) && cw !== 6, desc: 'Fewer sets, easier reps, no weight increases. Re-test at the end of this week.' };
+        if (w === week) return { key: 'deload', name: `Deload · block ${block}`, week, rir: 4, block, cw, forced: forced.has(w) && cw !== 6, desc: 'Fewer sets, easier reps, no weight increases. Prioritize recovery; testing is optional.' };
         cw = 0; block++;
       }
     }
@@ -95,8 +95,16 @@ export function createModel(state, now = Date.now()) {
       for (const s of real) for (const it of (s.items || [])) if (it.x === x) {
         const sets = (it.sets || []).filter((z) => +z.r > 0);
         if (!sets.length) continue;
-        const rirs = sets.map((z) => z.rir).filter((v) => v != null && v !== '');
-        out.push({ reps: sets.map((z) => +z.r), kg: Math.max(...sets.map((z) => +z.kg || 0)), rir: rirs.length ? mean(rirs.map(Number)) : null, date: s.date, sid: s.id });
+        const rirs = sets.map((z) => z.rir).filter((v) => v != null && v !== '').map(Number);
+        out.push({
+          reps: sets.map((z) => +z.r),
+          kg: Math.max(...sets.map((z) => +z.kg || 0)),
+          rir: rirs.length ? mean(rirs) : null,
+          minRir: rirs.length ? Math.min(...rirs) : null,
+          lastRir: rirs.length ? rirs[rirs.length - 1] : null,
+          date: s.date, sid: s.id, phase: s.phase || null,
+          zone: s.ready && s.ready.score ? readyZone(s.ready.score) : 'green'
+        });
       }
       return out;
     });
@@ -123,8 +131,17 @@ export function createModel(state, now = Date.now()) {
     if (ph.key === 'reentry' || ph.key === 'rebuild' || ph.key === 'test') {
       const m = testMax(x), pct = ph.pct || 0.5;
       let t = m ? Math.max(1, Math.round(m * pct)) : e.lo;
-      if (last && m) { const prevMin = Math.min(...last.reps); t = Math.max(t, Math.min(prevMin + inc0, Math.round(m * (pct + 0.1)))); }
-      targets = Array(sets).fill(Math.min(t, e.hi));
+      if (last && m) {
+        const prevMin = Math.min(...last.reps);
+        t = Math.max(t, Math.min(prevMin + inc0, Math.round(m * (pct + 0.1))));
+      } else if (last && !m) {
+        // Non-tested exercises still progress conservatively during the 4-week ramp.
+        const mid = Math.round((e.lo + e.hi) / 2);
+        const cap = ph.key === 'reentry' ? mid : e.hi;
+        const grind = last.minRir != null && last.minRir < Math.max(1, rirTarget - 1);
+        t = grind ? Math.min(...last.reps) : Math.min(cap, Math.round(mean(last.reps)) + inc0);
+      }
+      targets = Array(sets).fill(clamp(t, 1, e.hi));
       load = e.always ? (last ? last.kg : (e.start || 0)) : 0; status = 'ramp';
     } else if (!last) {
       const m = testMax(x); const t = m ? clamp(Math.round(m * 0.7), e.lo, e.hi) : e.lo;
@@ -132,19 +149,47 @@ export function createModel(state, now = Date.now()) {
     } else {
       load = last.kg;
       const rng = load > 0 && canLoad ? [e.wlo, e.whi] : [e.lo, e.hi];
-      const top = last.reps.length >= Math.min(sets, 2) && last.reps.every((v) => v >= rng[1]);
-      const grinding = last.rir != null && last.rir < 1;
-      const easy = last.rir != null && last.rir >= rirTarget + 2;
+      const top = last.reps.length >= sets && last.reps.every((v) => v >= rng[1]);
+      const grinding = (last.rir != null && last.rir < 1) || (last.minRir != null && last.minRir < 1);
+      const easy = last.rir != null && last.rir >= rirTarget + 2 && (last.minRir == null || last.minRir >= rirTarget + 1);
       if (top) {
         if (!allowInc || grinding) { targets = Array(sets).fill(rng[1]); status = grinding && allowInc ? 'grind' : 'hold'; }
-        else if (canLoad) { const steps = easy ? 2 : 1; load = load > 0 ? load + e.step * steps : e.step * 2; targets = Array(sets).fill(e.wlo); status = 'load+'; }
+        else if (canLoad) {
+          const steps = easy ? 2 : 1;
+          load = load > 0 ? load + e.step * steps : e.step * steps;
+          const prevAvg = mean(last.reps);
+          const scaled = Math.max(e.wlo, Math.round(prevAvg * (steps === 2 ? 0.7 : 0.78)));
+          targets = Array(sets).fill(Math.min(e.whi, scaled));
+          status = 'load+';
+        }
         else if (e.always) { load = load + e.step; targets = Array(sets).fill(e.lo); status = 'load+'; }
         else if (e.next) { targets = Array(sets).fill(e.hi); status = 'upgrade'; }
         else { targets = Array(sets).fill(e.hi); status = 'top'; }
       } else {
+        // Lagging-set double progression: add reps to the lowest set(s) first instead of demanding +1 on every set.
         const inc = easy && allowInc ? inc0 * 2 : (grinding ? 0 : inc0);
-        targets = Array.from({ length: sets }, (_, i) => { const b = last.reps[i] ?? last.reps[last.reps.length - 1]; return clamp(b + inc, rng[0], rng[1]); });
-        if (load > 0 && hist.length >= 2 && hist.slice(0, 2).every((h) => Math.max(...h.reps) < rng[0])) { load = Math.max(0, load - e.step); status = 'load-'; }
+        const baseReps = Array.from({ length: sets }, (_, i) => last.reps[i] ?? last.reps[last.reps.length - 1]);
+        if (inc === 0) {
+          targets = baseReps.map((b) => clamp(b, rng[0], rng[1]));
+          status = grinding && allowInc ? 'grind' : '';
+        } else if (easy && allowInc) {
+          targets = baseReps.map((b) => clamp(b + inc, rng[0], rng[1]));
+        } else {
+          const below = baseReps.map((b, i) => ({ b, i })).filter((x) => x.b < rng[1]);
+          const minBelow = below.length ? Math.min(...below.map((x) => x.b)) : rng[1];
+          let bumped = false;
+          targets = baseReps.map((b) => {
+            if (!bumped && b < rng[1] && b === minBelow) { bumped = true; return clamp(b + inc, rng[0], rng[1]); }
+            return clamp(b, rng[0], rng[1]);
+          });
+        }
+        if (load > 0 && hist.length >= 2 && hist.slice(0, 2).every((h) => mean(h.reps) < rng[0])) {
+          load = Math.max(0, load - e.step);
+          status = 'load-';
+        } else if (load === 0 && hist.length >= 3 && hist.slice(0, 3).every((h) => h.kg === 0 && h.phase === 'build')) {
+          const avgs = hist.slice(0, 3).map((h) => mean(h.reps));
+          if (avgs[0] <= avgs[1] && avgs[1] <= avgs[2] && avgs[0] < rng[1]) status = 'stall';
+        }
       }
       if (ph.key === 'deload') targets = targets.map((v) => Math.max(1, Math.round(v * 0.8)));
     }
@@ -171,18 +216,27 @@ export function createModel(state, now = Date.now()) {
     let prep = T.prep || []; if (ctx.short) prep = prep.slice(0, 2);
     for (const [b, n] of prep) items.push({ ...presc(b, n, ctx), sec: 'prep' });
     let main = (T.main || []).map(([b, n]) => [vx(b), n, b]);
-    if (ctx.sh) main = main.map(([x, n, b]) => (EX[x].sh ? ['pushup', n, b] : [x, n, b]));
+    if (ctx.sh) {
+      const used = new Set();
+      main = main.map(([x, n, b]) => {
+        if (!EX[x].sh) { used.add(x); return [x, n, b]; }
+        let sub = x === 'diamond' ? 'triext' : x === 'dip' ? 'pushup' : 'wallslide';
+        if (used.has(sub)) sub = sub === 'pushup' ? 'triext' : 'revfly';
+        used.add(sub);
+        return [sub, n, b];
+      });
+    }
     if (ctx.kn) {
       const hadKnee = main.some(([x]) => EX[x].knee);
       main = main.filter(([x]) => !EX[x].knee);
-      if (hadKnee) main.push(['glutebr', 3, 'glutebr']);
+      if (hadKnee) main.push(['tke', 3, 'tke']);
     }
     if (ctx.short) main = main.slice(0, 3);
     const seen = new Set();
     for (const [x, n, b] of main) {
       if (seen.has(x)) continue; seen.add(x);
       const p = presc(x, n, ctx);
-      if (ctx.sh && ['pullup', 'chinup', 'pushup'].includes(x)) { p.load = 0; if (p.status === 'load+') p.status = 'hold'; }
+      if (ctx.sh && EX[b] && EX[b].sh && EX[x] && x === 'pushup') { p.load = 0; if (p.status === 'load+') p.status = 'hold'; }
       items.push({ ...p, sec: 'main', base: b, warm: rampUp(x, p) });
     }
     let run = null;
@@ -191,7 +245,11 @@ export function createModel(state, now = Date.now()) {
       if (ctx.kn) run = { alt: 'walk', full, lvl: rl.lvl, desc: 'Brisk walk, 20 min (knee flagged today)', phases: [{ n: 'Brisk walk', s: 1200, t: 'run' }] };
       else { const L = RUN[rl.lvl]; run = { alt: 'run', full, lvl: rl.lvl, desc: runDesc(L, full), phases: runPhases(L, full), why: rl.why }; }
     }
-    return { items, run };
+    // Apply custom per-template order if saved; default puts running first when present.
+    const defaultOrder = [];
+    if (run) defaultOrder.push('run');
+    items.forEach((_, idx) => defaultOrder.push('i:' + idx));
+    return { items, run, order: defaultOrder };
   }
   /** Guided test day: warm-up, one all-out set per test (3–4 min apart), then the run test. */
   function planTest(ctx) {
@@ -211,7 +269,7 @@ export function createModel(state, now = Date.now()) {
       for (let i = n - 1; i >= 0; i--) { const s = addDays(cur, -7 * i); const e = addDays(s, 7); arr.push({ s, e, strMin: 0, runMin: 0, count: 0, days: new Set(), vol: {}, km: 0 }); }
       for (const x of real) {
         const t = new Date(x.date); const w = arr.find((w) => t >= w.s && t < w.e); if (!w) continue;
-        w.count++; w.days.add(dayKey(t)); const m = (x.dur || 0) / 60;
+        w.count++; w.days.add(dayKey(t)); const m = Math.min(180, Math.max(0, (x.dur || 0) / 60));
         if (x.kind === 'run') w.runMin += m; else w.strMin += m;
         if (x.run && x.run.gps && x.run.gps.km) w.km += x.run.gps.km;
         for (const it of (x.items || [])) {
@@ -230,21 +288,35 @@ export function createModel(state, now = Date.now()) {
     for (let i = ws.length - 1; i >= 0; i--) { if (ws[i].days.size >= need) n++; else break; }
     return { n, need };
   }
-  function e1rm(x) {
-    return cached('e1:' + x, () => {
+  function e1rm(x, includeRir = true) {
+    return cached('e1:' + x + ':' + (includeRir ? 1 : 0), () => {
       const pts = [];
+      const e = EX[x]; if (!e) return pts;
+      const bwPct = e.bwPct ?? (e.wlo || ['pullup', 'chinup', 'dip', 'pushup'].includes(x) ? 1 : 0);
       for (const s of real.slice().reverse()) for (const it of (s.items || [])) if (it.x === x) {
-        const e = EX[x]; const bw = e.wlo || ['pullup', 'chinup', 'dip', 'pushup'].includes(x) ? bwAt(s.date) : 0;
-        let best = 0; for (const z of it.sets || []) if (+z.r > 0) best = Math.max(best, epley(bw + (+z.kg || 0), +z.r));
-        if (best) pts.push({ x: +new Date(s.date), y: best });
+        const bw = bwPct ? bwAt(s.date) * bwPct : 0;
+        let best = 0;
+        for (const z of it.sets || []) if (+z.r > 0) {
+          const effReps = +z.r + (includeRir && z.rir != null && z.rir !== '' ? +z.rir : 0);
+          best = Math.max(best, epley(bw + (+z.kg || 0), effReps));
+        }
+        if (best) pts.push({ x: +new Date(s.date), y: best, phase: s.phase || null, zone: s.ready && s.ready.score ? readyZone(s.ready.score) : 'green' });
       }
       return pts;
     });
   }
 
-  /** Session training load (sRPE): effort × minutes. */
-  const sessLoad = (s) => ((s.post && +s.post.rpe) || (s.kind === 'test' ? 8 : 6)) * ((s.dur || 0) / 60);
-  /** Banister-style fitness (42 d) / fatigue (7 d) EWMAs of daily load. */
+  /** Session training load (sRPE): caps unpaused outliers and uses working sets for strength. */
+  const sessLoad = (s) => {
+    const rpe = (s.post && +s.post.rpe) || (s.kind === 'test' ? 8 : 6);
+    const cappedMin = Math.min(180, Math.max(0, (s.dur || 0) / 60));
+    if (s.kind === 'str') {
+      const wSets = (s.items || []).filter((i) => i.sec === 'main').reduce((a, i) => a + (i.sets || []).filter((z) => +z.r > 0).length, 0);
+      return wSets > 0 ? wSets * rpe * 2.5 : rpe * cappedMin;
+    }
+    return rpe * cappedMin;
+  };
+  /** Bias-corrected Banister-style fitness (42 d) / fatigue (7 d) EWMAs of daily load. */
   function banister(days = 84) {
     return cached('ban:' + days, () => {
       const byDay = {};
@@ -252,11 +324,17 @@ export function createModel(state, now = Date.now()) {
       const first = real.length ? dayStart(real[real.length - 1].date) : dayStart(now);
       const start = Math.min(first, dayStart(addDays(now, -days)));
       const a1 = 1 - Math.exp(-1 / 42), a2 = 1 - Math.exp(-1 / 7);
-      let fit = 0, fat = 0; const out = [];
+      let fitRaw = 0, fatRaw = 0, w1 = 0, w2 = 0; const out = [];
       const total = daysBetween(start, now);
       for (let i = 0; i <= total; i++) {
         const d = addDays(start, i); const k = dayKey(d); const L = byDay[k] || 0;
-        fit += a1 * (L - fit); fat += a2 * (L - fat);
+        const active = d >= first;
+        if (active) {
+          fitRaw += a1 * (L - fitRaw); fatRaw += a2 * (L - fatRaw);
+          w1 += a1 * (1 - w1); w2 += a2 * (1 - w2);
+        }
+        const fit = w1 > 0 ? fitRaw / w1 : 0;
+        const fat = w2 > 0 ? fatRaw / w2 : 0;
         if (i > total - days) out.push({ x: +d, fit, fat, form: fit - fat });
       }
       const hist = real.length ? daysBetween(first, now) : 0;
@@ -270,7 +348,8 @@ export function createModel(state, now = Date.now()) {
     const recent = b.pts.slice(-3); const spike = recent.length === 3 && recent.every((p) => p.fit > 0 && p.fat / p.fit > 1.5);
     let drop = null;
     for (const x of ['pullup', 'dip', 'chinup']) {
-      const pts = e1rm(x); if (pts.length < 4) continue;
+      const pts = e1rm(x, true).filter((p) => p.phase !== 'deload' && p.zone !== 'red');
+      if (pts.length < 4) continue;
       const lastP = pts[pts.length - 1].y, prev = mean(pts.slice(-4, -1).map((p) => p.y));
       if (prev && lastP < prev * 0.95) { drop = EX[x].n; break; }
     }
@@ -286,16 +365,21 @@ export function createModel(state, now = Date.now()) {
     const N = []; const ph = phaseInfo();
     for (const s of pending) N.push({ tone: 'warn', title: `Add details: ${s.title}`, body: `Saved as "fill in later" on ${fmtDate(s.date)}. Until you add the real numbers, the coach assumes you did the plan.`, btn: ['Add details', 'edit', s.id] });
     if (ph.key !== 'test') N.push({ tone: 'bar', title: `Week ${ph.week}: ${ph.name}`, body: ph.desc });
-    if (ph.key === 'deload') N.push({ tone: 'info', title: 'Re-test at the end of this week', body: 'New maxes recalibrate the next block.', btn: ['Start test', 'start', 'T'] });
+    if (ph.key === 'deload') N.push({ tone: 'info', title: 'Deload week · recovery focus', body: 'Cut sets and effort this week so fatigue drops. An optional test day is available if you want new benchmarks.', btn: ['Optional test', 'start', 'T'] });
     const fs = fatigueSignal();
     if (fs) N.push({ tone: 'warn', title: 'Fatigue is building up', body: (fs.drop ? `${fs.drop} strength dropped more than 5% versus your recent sessions. ` : '') + (fs.spike ? 'Your recent training load is well above what your body is used to. ' : '') + 'Taking the deload week now usually brings a rebound.', btn: ['Deload this week', 'deloadnow', ''] });
+    const lastLeg = real.find((s) => s.tpl === 'B');
+    if (ph.key !== 'test' && (!lastLeg || daysBetween(dayStart(lastLeg.date), now) >= 14)) {
+      N.push({ tone: 'warn', title: 'Lower + Back overdue', body: lastLeg ? `It has been ${daysBetween(dayStart(lastLeg.date), now)} days since Lower + Back. Strong quads and hamstrings protect your knee.` : 'You have not logged a Lower + Back session yet. Strong quads and hamstrings protect your knee.', btn: ['Start Lower', 'start', 'B'] });
+    }
     const ctx = { phase: ph, zone: 'green' }; const seen = new Set();
     for (const id of PROGRAM_TPLS) for (const [b, n] of (TPL[id].main || [])) {
       const x = vx(b); if (seen.has(x)) continue; seen.add(x); const p = presc(x, n, ctx);
       if (p.status === 'load+') N.push({ tone: 'good', title: `Add weight: ${EX[x].n}`, body: `Every set hit the top of the range. Next time: ${p.sets} × ${p.targets[0]} @ +${p.load} kg.` });
       if (p.status === 'upgrade') N.push({ tone: 'good', title: `Ready for ${EX[EX[x].next].n}`, body: `Every set of ${EX[x].n} hit ${EX[x].hi}. Switch to the harder version.`, btn: ['Switch', 'variant', `${b}:${EX[x].next}`] });
-      if (p.status === 'load-') N.push({ tone: 'warn', title: `Lower the weight: ${EX[x].n}`, body: `Two sessions under ${EX[x].wlo} reps. Next time: +${p.load} kg.` });
-      if (p.status === 'grind') N.push({ tone: 'warn', title: `Hold weight: ${EX[x].n}`, body: 'You reached the top of the range but with nothing left in the tank. Repeat it until it is smoother before adding weight.' });
+      if (p.status === 'load-') N.push({ tone: 'warn', title: `Lower the weight: ${EX[x].n}`, body: `Two sessions under ${EX[x].wlo} reps average. Next time: +${p.load} kg.` });
+      if (p.status === 'grind') N.push({ tone: 'warn', title: `Hold weight: ${EX[x].n}`, body: 'You hit near failure (0 RIR). Repeat until it is smoother before adding reps or weight.' });
+      if (p.status === 'stall') N.push({ tone: 'warn', title: `Plateau on ${EX[x].n}`, body: 'Three sessions without rep progress. Try adding a slow 3 s lowering, an extra set, or switching to a variation.' });
     }
     const rds = real.filter((s) => s.ready && s.ready.score).slice(0, 3);
     if (rds.length === 3 && rds.every((s) => s.ready.score < 2.8)) N.push({ tone: 'warn', title: 'Recovery is running low', body: 'Your last three readiness checks were low. Prioritise sleep and food this week, and use short mode until it improves.' });
@@ -341,7 +425,8 @@ export function createModel(state, now = Date.now()) {
     const pains = inWeek.filter((s) => s.post && (s.post.sh === 'pain' || s.post.kn === 'pain'));
     if (pains.length) lines.push(`Pain reported: ${pains.map((s) => `${fmtDate(s.date)} ${s.post.sh === 'pain' ? 'shoulder ' : ''}${s.post.kn === 'pain' ? 'knee' : ''}`).join('; ')}`);
     let pre = 0; for (let i = 0; i < 7; i++) if (prehab.has(dayKey(addDays(start, i)))) pre++;
-    lines.push(`Morning shoulder routine: ${pre}/7 days`);
+    const mob = inWeek.filter((s) => s.tpl === 'S').length;
+    lines.push(`Morning shoulder routine: ${pre}/7 days${mob ? ` · Mobility sessions: ${mob}` : ''}`);
     const wIn = weighins.filter((x) => x.d >= dayKey(start) && x.d < dayKey(end));
     if (wIn.length) lines.push(`Bodyweight: ${wIn[wIn.length - 1].kg} kg`);
     const notes = inWeek.filter((s) => s.post && s.post.notes).map((s) => `- ${fmtDate(s.date)}: ${s.post.notes}`);

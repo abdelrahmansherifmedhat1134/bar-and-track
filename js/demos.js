@@ -181,7 +181,13 @@ export const DEMOS = {
     { p: { ...STAND, r: [150, 146], ua: -206, fa: -206 }, hold: 0.4, move: 1.6, cap: 'Behind the back, then return the same way' },
     { p: { ...STAND, r: [150, 146], ua: -92, fa: -92 }, hold: 0.2, move: 1.6, cap: 'Slow and pain-free' }], track: 'hdA', play: 7 }
 };
-const ALIAS = { pull: 'pullup', dip: 'dip', push: 'pushup', row: 'invrow' };
+const ALIAS = {
+  pull: 'pullup', dip: 'dip', push: 'pushup', row: 'invrow',
+  hspu_def: 'pikeel', triext: 'diamond', revfly: 'ytw', curl: 'platelat',
+  toestobar: 'hlr', tke: 'boxsq', slcurl1: 'slcurl', sideplankstar: 'sideplank',
+  chintuck: 'passthru', thorrot: 'birddog', wallslide: 'passthru', extrot: 'ytw',
+  bandface: 'ytw', hangdead: 'scappull'
+};
 export const hasDemo = (x) => !!(DEMOS[x] || DEMOS[ALIAS[x]]);
 const defOf = (x) => DEMOS[x] || DEMOS[ALIAS[x]];
 
