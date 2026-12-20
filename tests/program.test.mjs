@@ -103,6 +103,19 @@ test('e1rm uses bwPct and RIR adjustment', () => {
   assert.ok(Math.abs(M.e1rm('pushup')[0].y - 63.7) < 0.2);
 });
 
+test('pacePlan ignores glitched GPS runs and eases target when effort is high', () => {
+  const M = createModel(mkState({
+    records: [
+      sess(1, { kind: 'run', run: { alt: 'run', full: true, lvl: 9, completed: 'yes', effort: 7, gps: { km: 0.82, pace: 1839 } } }),
+      sess(3, { kind: 'run', run: { alt: 'run', full: true, lvl: 9, completed: 'yes', effort: 7, gps: { km: 3.84, pace: 390 } } }),
+      sess(8, { kind: 'run', run: { alt: 'run', full: true, lvl: 8, completed: 'yes', effort: 6, gps: { km: 2.94, pace: 408 } } })
+    ]
+  }), NOW);
+  const pp = M.pacePlan(9);
+  assert.ok(pp.target >= 390 && pp.target <= 450, 'target should ignore 30:39 glitch: ' + pp.target);
+  assert.equal(pp.stage, 'base');
+});
+
 test('RIR: grinding blocks the weight jump, easy sets jump faster', () => {
   const start = dayKey(addDays(NOW, -35));
   const mk = (sets) => createModel(mkState({ profile: { programStart: start }, records: [sess(2, { items: [{ x: 'dip', sec: 'main', sets }] })] }), NOW);

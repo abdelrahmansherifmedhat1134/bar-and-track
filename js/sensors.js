@@ -100,7 +100,7 @@ export const motion = {
 
 /* ---------- spoken cues (optional) ---------- */
 const PREF = 'bt:prefs';
-export const prefs = (() => { try { return { focus: true, voice: false, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { focus: true, voice: false }; } })();
+export const prefs = (() => { try { return { focus: true, voice: false, runVoice: true, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { focus: true, voice: false, runVoice: true }; } })();
 export function setPref(k, v) { prefs[k] = v; try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch { /* private mode */ } }
 export const canSpeak = () => isApp || (typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance === 'function');
 export function speak(text, force = false) {
@@ -112,4 +112,9 @@ export function speak(text, force = false) {
     const v = speechSynthesis.getVoices().find((x) => /^en/i.test(x.lang)); if (v) u.voice = v;
     speechSynthesis.speak(u);
   } catch { /* ignore */ }
+}
+/** Spoken cue specifically for running transitions & filtered pace coaching (ON by default). */
+export function speakRun(text) {
+  if (!prefs.runVoice || !text) return;
+  speak(text, true);
 }

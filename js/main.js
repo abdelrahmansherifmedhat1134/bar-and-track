@@ -6,7 +6,8 @@ import { EX, TPL, TESTS } from './data.js';
 import { dayKey, fromKey, gid, clone, fmtDur } from './util.js';
 import { mergeStates } from './merge.js';
 import { buildCSV, buildICS, gcalLink } from './export.js';
-import { unlockAudio, beep, buzz, keepAwake, gps, motion, prefs, setPref, speak } from './sensors.js';
+import { unlockAudio, beep, buzz, keepAwake, gps, motion, prefs, setPref, speak, speakRun } from './sensors.js';
+import { PaceCoach } from './gpsmath.js';
 import { mountDemos } from './demos.js';
 import * as native from './native.js';
 import * as drive from './drive.js';
@@ -33,7 +34,9 @@ const ui = {
   gpsInfo() {
     const tr = gps.track; const km = tr ? tr.dist / 1000 : 0;
     const el = timerRunSeconds();
-    return { state: gps.state, error: gps.error, km, cur: tr ? tr.currentPace() : null, avg: km > 0.05 ? el / km : null };
+    const smooth = tr ? tr.rollingPace(60000) : null;
+    const cur = smooth || (tr ? tr.currentPace() : null);
+    return { state: gps.state, error: gps.error, km, cur, smooth, avg: km > 0.05 ? el / km : null, status: paceCoach ? paceCoach.status : 'wait' };
   },
   gcal: (kind) => gcalLink(kind, store.state.profile, appUrl(), Intl.DateTimeFormat().resolvedOptions().timeZone)
 };
@@ -180,17 +183,32 @@ function syncRestCues() {
   const c = V.curStep(L), next = V.stepLabel(L, c.S[c.k], false);
   native.scheduleCues([{ at: restEnd - 10000, title: '10 seconds of rest left', body: `Next: ${next}` }, { at: restEnd, title: 'Rest over. Go!', body: next }], 'rest');
 }
-/** Android app: the ongoing lock-screen notification with a live countdown and pause/skip buttons. */
+let paceCoach = null;
+function initPaceCoach(R) {
+  if (!R || R.alt === 'walk' || R.alt === 'test') { paceCoach = null; return; }
+  const tgt = R.paceTarget || R.paceRecommended || 420;
+  paceCoach = new PaceCoach({ target: tgt, band: R.paceBand || 20 });
+}
+const fmtPaceShort = (s) => (!s || !isFinite(s)) ? '–' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+/** Android app: the ongoing lock-screen notification with a live countdown, 1-min pace update, and pause/skip buttons. */
 function controlsState() {
   const L = store.local.live; if (!L) return null;
-  const t = L.timer;
-  if (t && t.mode === 'phases' && t.idx < t.phases.length) {
-    const ph = t.phases[t.idx], nx = t.phases[t.idx + 1], part = `${t.idx + 1}/${t.phases.length}`;
-    return t.running
-      ? { title: `${ph.n} · part ${part}`, text: nx ? `Next: ${nx.n} ${fmtDur(nx.s)}` : 'Last part', endsAt: Math.round(t.end), actions: [{ id: 'pause', label: 'Pause' }, { id: 'skip', label: 'Skip' }] }
-      : { title: `Paused · ${ph.n}`, text: `${fmtDur(Math.ceil(t.left))} left in this part`, endsAt: 0, actions: [{ id: 'resume', label: 'Resume' }, { id: 'skip', label: 'Skip' }] };
+  const t = L.timer, R = L.run;
+  if (t && R) {
+    const tr = gps.track, km = tr ? tr.dist / 1000 : 0;
+    const minBucket = Math.floor(timerRunSeconds() / 60);
+    const pNow = tr ? (tr.rollingPace(60000) || tr.currentPace()) : null;
+    const paceTxt = pNow ? ` · ${fmtPaceShort(pNow)}/km` : '';
+    const tgtTxt = R.paceTarget ? ` (tgt ${fmtPaceShort(R.paceTarget)})` : '';
+    const kmTxt = km > 0.02 ? ` · ${km.toFixed(2)} km` : '';
+    if (t.mode === 'phases' && t.idx < t.phases.length) {
+      const ph = t.phases[t.idx], nx = t.phases[t.idx + 1], part = `${t.idx + 1}/${t.phases.length}`;
+      return t.running
+        ? { title: `${ph.n} · ${part}${kmTxt}`, text: `${pNow ? `Pace ${fmtPaceShort(pNow)}/km${tgtTxt}` : (nx ? `Next: ${nx.n} ${fmtDur(nx.s)}` : 'Last part')} · m${minBucket}`, endsAt: Math.round(t.end), actions: [{ id: 'pause', label: 'Pause' }, { id: 'skip', label: 'Skip' }] }
+        : { title: `Paused · ${ph.n}`, text: `${fmtDur(Math.ceil(t.left))} left in this part`, endsAt: 0, actions: [{ id: 'resume', label: 'Resume' }, { id: 'skip', label: 'Skip' }] };
+    }
+    if (t.mode !== 'phases') return t.running ? { title: `Run in progress${kmTxt}`, text: `Stopwatch${paceTxt}${tgtTxt} · m${minBucket}`, endsAt: 0, actions: [{ id: 'pause', label: 'Pause' }] } : { title: 'Run paused', text: 'Tap Resume to continue', endsAt: 0, actions: [{ id: 'resume', label: 'Resume' }] };
   }
-  if (t && t.mode !== 'phases') return t.running ? { title: 'Run in progress', text: 'Stopwatch running', endsAt: 0, actions: [{ id: 'pause', label: 'Pause' }] } : { title: 'Run paused', text: 'Tap Resume to continue', endsAt: 0, actions: [{ id: 'resume', label: 'Resume' }] };
   if (restEnd > Date.now()) {
     const c = V.curStep(L);
     return { title: 'Rest', text: `Next: ${V.stepLabel(L, c.S[c.k], false)}`, endsAt: Math.round(restEnd), actions: [{ id: 'rest30', label: '+30 s' }, { id: 'restskip', label: 'Skip rest' }] };
@@ -276,7 +294,10 @@ function startTimer() {
     ? { mode: 'watch', running: true, started: now, pausedMs: 0, pausedAt: 0 }
     : { mode: 'phases', phases: R.phases, idx: 0, running: true, end: now + R.phases[0].s * 1000, started: now, pausedMs: 0, left: R.phases[0].s };
   if (R.gpsOn) { gps.start(); gps.setPhase(L.timer.mode === 'watch' ? 'run' : R.phases[0].t); }
+  initPaceCoach(R);
+  if (paceCoach) paceCoach.onPhaseChange(now);
   beep(784, 0.3); keepAwake(!native.isApp); hideRest(); native.prepareRuns();
+  speakRun(L.timer.mode === 'phases' ? `${R.phases[0].n}. ${spokenDur(R.phases[0].s)}` : 'Run started.');
   store.setLocal({ live: L }); go('timer');
 }
 function finishTimer(completed) {
@@ -295,14 +316,21 @@ function tickTimer() {
     let changed = false;
     while (t.running && t.end <= Date.now()) {
       t.idx++; lastBeep = -1; changed = true;
-      if (t.idx >= t.phases.length) { beep(1318, 0.5); buzz([300, 100, 300]); speak('Run complete. Great work.'); finishTimer('yes'); render(); return; }
+      if (t.idx >= t.phases.length) { beep(1318, 0.5); buzz([300, 100, 300]); speakRun('Run complete. Great work.'); finishTimer('yes'); render(); return; }
       const ph = t.phases[t.idx]; t.end += ph.s * 1000; gps.setPhase(ph.t);
+      if (paceCoach) paceCoach.onPhaseChange(Date.now());
     }
     const quiet = native.isApp && document.hidden; // the scheduled notification already cued it
-    if (changed && !quiet) { const ph = t.phases[t.idx]; speak(`${ph.n}. ${spokenDur(ph.s)}`); }
+    if (changed && !quiet) { const ph = t.phases[t.idx]; speakRun(`${ph.n}. ${spokenDur(ph.s)}`); }
     if (changed && quiet) { store.setLocal({ live: L }); return; }
     if (changed) { const ph = t.phases[t.idx]; beep(ph.t === 'run' ? 1318 : 784, 0.35); buzz(ph.t === 'run' ? [400] : [150, 80, 150]); store.setLocal({ live: L }); if (ui.view === 'timer') renderNow(); return; }
     const s = Math.ceil(ui.timerLeft()); if (s <= 3 && s > 0 && s !== lastBeep) { lastBeep = s; beep(660, 0.09); }
+  }
+  if (paceCoach && gps.track) {
+    const curPhase = t.mode === 'watch' ? 'run' : (t.phases[t.idx] && t.phases[t.idx].t);
+    const smooth = gps.track.rollingPace(60000);
+    const cue = paceCoach.update(smooth, curPhase, Date.now());
+    if (cue) { speakRun(cue.text); buzz(cue.action === 'ok' ? [60] : [120, 60, 120]); }
   }
   if (ui.view === 'timer') { const box = $('#timerBox'); if (box) box.innerHTML = V.timerInner(ui); const g = $('#gpsBox'); if (g) g.innerHTML = V.gpsInner(ui); }
   if (gps.track && Date.now() - lastSnap > 10000) { lastSnap = Date.now(); L.run.gpsSnap = gps.snapshot(); store.quiet(); }
@@ -341,8 +369,9 @@ function goLive() {
   const c0 = V.curStep(live); speak(`Let's go. First: ${V.stepLabel(live, c0.S[c0.k])}`);
 }
 function startFreeRun() {
-  const live = { id: gid('s_'), tpl: 'F', kind: 'run', title: 'Free run', start: Date.now(), short: false, phaseName: 'Free run', phase: model().phaseInfo().key, ready: null, fasted: model().isFastDay(Date.now()), timer: null, items: [],
-    run: { alt: 'free', full: false, lvl: 0, phases: null, desc: '', completed: 'yes', effort: null, gpsOn: gps.supported() } };
+  const pp = model().pacePlan();
+  const live = { id: gid('s_'), tpl: 'F', kind: 'run', title: 'Free run', start: Date.now(), paused: false, pausedAt: 0, pausedMs: 0, short: false, phaseName: 'Free run', phase: model().phaseInfo().key, ready: null, fasted: model().isFastDay(Date.now()), timer: null, items: [],
+    run: { alt: 'free', full: false, lvl: 0, phases: null, desc: '', completed: 'yes', effort: null, gpsOn: gps.supported(), paceTarget: pp.target, paceRecommended: pp.target, paceBand: pp.band, paceWhy: pp.why } };
   store.setLocal({ live }); go('workout');
 }
 function finishLive() {
@@ -371,7 +400,13 @@ function finishLive() {
   const rec = {
     id: L.id, type: 'session', kind: L.kind, tpl: L.tpl, title: L.title, date: new Date(L.start).toISOString(), dur: L.tpl === 'F' && R && R.secs ? R.secs : dur,
     mode: 'live', pending: false, short: L.short, ready: L.ready, fasted: !!L.fasted, flags: L.flags || { sh: false, kn: false }, phase: L.phase, items,
-    run: R ? { alt: R.alt, full: R.full, lvl: R.lvl, completed: R.alt === 'free' ? 'yes' : (R.completed || 'no'), effort: R.effort, ...(R.gps ? { gps: R.gps } : {}) } : null
+    run: R ? {
+      alt: R.alt, full: R.full, lvl: R.lvl, completed: R.alt === 'free' ? 'yes' : (R.completed || 'no'), effort: R.effort,
+      ...(R.paceTarget ? { paceTarget: R.paceTarget } : {}),
+      ...(R.paceRecommended ? { paceRecommended: R.paceRecommended } : {}),
+      ...(R.paceChanges && R.paceChanges.length ? { paceChanges: R.paceChanges } : {}),
+      ...(R.gps ? { gps: R.gps } : {})
+    } : null
   };
   if (gps.watchId != null) gps.stop(0);
   keepAwake(false); hideRest(); ui.rirAsk = null; closeReps();
@@ -531,6 +566,18 @@ document.addEventListener('click', (e) => {
     }
     case 'runcomp': L.run.completed = d.v; saveLive(); break;
     case 'runeff': L.run.effort = +d.v; saveLive(); break;
+    case 'paceadj': {
+      if (!L || !L.run) break;
+      const from = L.run.paceTarget || L.run.paceRecommended || 420;
+      const to = Math.max(240, Math.min(600, from + (+d.v)));
+      if (to === from) break;
+      L.run.paceTarget = to;
+      L.run.paceChanges = [...(L.run.paceChanges || []), { from, to, at: new Date().toISOString() }];
+      if (paceCoach) paceCoach.setTarget(to);
+      speakRun(`Target pace updated to ${fmtPaceShort(to)} per kilometer.`);
+      saveLive(); if (ui.view === 'timer') renderNow();
+      break;
+    }
     case 'runtimer': e.preventDefault(); startTimer(); break;
     case 'tpause': timerToggle(); break;
     case 'tskip': timerSkip(); break;
@@ -735,7 +782,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) store
   await store.load();
   store.subscribe((synced) => { render(); if (synced) scheduleAutoSync(); });
   const L = store.local.live;
-  if (L && L.timer && L.timer.running && L.run && L.run.gpsOn) { gps.start(L.run.gpsSnap); keepAwake(!native.isApp); }
+  if (L && L.timer && L.timer.running && L.run && L.run.gpsOn) { gps.start(L.run.gpsSnap); initPaceCoach(L.run); keepAwake(!native.isApp); }
   if (native.isApp) document.documentElement.classList.add('in-app');
   resumeRest(L);
   if (L && L.hold && L.items[L.hold.i]) { // a hold was running when the app closed

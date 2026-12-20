@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { haversine, GpsTrack, routePath } from '../js/gpsmath.js';
+import { haversine, GpsTrack, PaceCoach, routePath } from '../js/gpsmath.js';
 
 test('haversine: 1 degree of latitude ≈ 111.2 km', () => {
   assert.ok(Math.abs(haversine(30, 31, 31, 31) - 111195) < 50);
@@ -40,4 +40,20 @@ test('route path renders', () => {
   const g = new GpsTrack(); for (const p of line(100)) g.add(p);
   assert.match(routePath(g.route, 300, 200), /^M[\d.]+,[\d.]+L/);
   assert.equal(routePath([], 10, 10), '');
+});
+
+test('PaceCoach filters grace period, drift window, cooldown, and 4-min check-in', () => {
+  const pc = new PaceCoach({ target: 420, band: 20, graceMs: 30000, driftMs: 25000, cooldownMs: 105000, checkinMs: 240000 });
+  pc.onPhaseChange(0);
+  assert.equal(pc.update(360, 'run', 15000), null); // grace period
+  assert.equal(pc.update(360, 'run', 35000), null); // drift starts
+  assert.equal(pc.update(360, 'run', 50000), null); // still < 25s
+  const c1 = pc.update(360, 'run', 61000);
+  assert.ok(c1 && c1.action === 'fast');
+  assert.equal(pc.update(360, 'run', 95000), null); // cooldown
+  assert.equal(pc.update(600, 'walk', 100000), null); // walk resets drift
+  pc.onPhaseChange(200000);
+  assert.equal(pc.update(420, 'run', 300000), null);
+  const ok = pc.update(420, 'run', 445000);
+  assert.ok(ok && ok.action === 'ok');
 });

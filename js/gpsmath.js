@@ -38,7 +38,7 @@ export class GpsTrack {
     if (d < jitter) return false;
     const before = this.dist;
     this.dist += d; this.byPhase[this.phase] += d; this.accepted++;
-    this.recent.push({ t: fix.t, d: this.dist }); while (this.recent.length > 2 && fix.t - this.recent[0].t > 30000) this.recent.shift();
+    this.recent.push({ t: fix.t, d: this.dist }); while (this.recent.length > 2 && fix.t - this.recent[0].t > 65000) this.recent.shift();
     // kilometre splits, interpolated inside the segment
     let kmMark = (this.splits.length + 1) * 1000;
     while (this.dist >= kmMark) {
@@ -54,16 +54,63 @@ export class GpsTrack {
   }
   /** Pace over the last ~30 s, seconds per km (null if not moving). */
   currentPace() {
+    return this.rollingPace(30000, 15, 5);
+  }
+  /** Smoothed rolling pace over `windowMs` (s/km), rejecting implausible GPS spikes. */
+  rollingPace(windowMs = 60000, minDistM = 50, minDtS = 15) {
     if (this.recent.length < 2) return null;
-    const a = this.recent[0], b = this.recent[this.recent.length - 1];
+    const b = this.recent[this.recent.length - 1];
+    let a = this.recent[0];
+    for (let i = 0; i < this.recent.length - 1; i++) {
+      if (b.t - this.recent[i].t <= windowMs) { a = this.recent[i]; break; }
+    }
     const dd = b.d - a.d, dt = (b.t - a.t) / 1000;
-    if (dd < 15 || dt < 5) return null;
-    return dt / (dd / 1000);
+    if (dd < minDistM || dt < minDtS) return null;
+    const p = dt / (dd / 1000);
+    return p >= 180 && p <= 900 ? p : null;
   }
   summary(movingSec) {
     const km = this.dist / 1000;
     return { km: Math.round(km * 1000) / 1000, runKm: Math.round(this.byPhase.run) / 1000, walkKm: Math.round(this.byPhase.walk) / 1000,
       pace: km > 0.05 && movingSec ? movingSec / km : null, splits: this.splits.slice(), route: this.route.slice() };
+  }
+}
+
+/**
+ * Filtered pace coach for running phases.
+ * - Ignores the first `graceMs` of each run phase (acceleration lag)
+ * - Uses a deadband `target ± band` s/km so normal variation never triggers alerts
+ * - Requires sustained drift for `driftMs` before speaking
+ * - Enforces `cooldownMs` between corrections and emits calm check-ins every `checkinMs`
+ */
+export class PaceCoach {
+  constructor({ target = 420, band = 20, graceMs = 30000, driftMs = 25000, cooldownMs = 105000, checkinMs = 240000 } = {}) {
+    Object.assign(this, { target, band, graceMs, driftMs, cooldownMs, checkinMs });
+    this.phaseStart = null; this.driftDir = null; this.driftStart = 0; this.lastCue = -Infinity; this.lastCheckin = 0; this.status = 'wait';
+  }
+  setTarget(secPerKm) { if (secPerKm > 180 && secPerKm < 900) { this.target = Math.round(secPerKm); this.driftDir = null; this.driftStart = 0; } }
+  onPhaseChange(t) { this.phaseStart = t; this.driftDir = null; this.driftStart = 0; this.lastCheckin = t; this.status = 'wait'; }
+  update(pace, phase, now) {
+    if (phase !== 'run') { this.driftDir = null; this.driftStart = 0; this.status = 'walk'; return null; }
+    if (this.phaseStart == null) { this.phaseStart = now; this.lastCheckin = now; }
+    if (now - this.phaseStart < this.graceMs || pace == null) { this.status = 'wait'; return null; }
+    const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+    const dir = pace < this.target - this.band ? 'fast' : pace > this.target + this.band ? 'slow' : 'ok';
+    this.status = dir;
+    if (dir === 'ok') {
+      this.driftDir = null; this.driftStart = 0;
+      if (now - this.lastCheckin >= this.checkinMs && now - this.lastCue >= 30000) {
+        this.lastCheckin = now; this.lastCue = now;
+        return { action: 'ok', pace, text: `On pace, ${fmt(pace)} per kilometer.` };
+      }
+      return null;
+    }
+    if (this.driftDir !== dir) { this.driftDir = dir; this.driftStart = now; return null; }
+    if (now - this.driftStart < this.driftMs) return null;
+    if (now - this.lastCue < this.cooldownMs) return null;
+    this.lastCue = now; this.lastCheckin = now; this.driftStart = now;
+    if (dir === 'fast') return { action: 'fast', pace, text: `Slightly fast at ${fmt(pace)}. Ease off toward ${fmt(this.target)}.` };
+    return { action: 'slow', pace, text: `Pace dropped to ${fmt(pace)}. Pick it up toward ${fmt(this.target)}.` };
   }
 }
 

@@ -211,6 +211,34 @@ export function createModel(state, now = Date.now()) {
     });
   }
 
+  /** Recommended easy-run pace (s/km) & progression from clean GPS history. */
+  function pacePlan(lvl = runLevel().lvl) {
+    return cached('pace:' + lvl, () => {
+      const valid = real.filter((s) => s.run && s.run.gps && s.run.gps.km >= 1.5 && s.run.gps.pace >= 210 && s.run.gps.pace <= 630);
+      const round5 = (v) => Math.round(v / 5) * 5;
+      if (!valid.length) return { target: 420, band: 20, baseline: null, stage: 'base', why: 'Default easy base pace (~7:00 /km) until a clean GPS run is logged.' };
+      const recent = valid.slice(0, 4);
+      const paces = recent.map((s) => +s.run.gps.pace).sort((a, b) => a - b);
+      const med = paces[Math.floor(paces.length / 2)];
+      const effs = recent.map((s) => +(s.run.effort || (s.post && s.post.rpe) || 6));
+      const avgEff = mean(effs);
+      // Below L12 (30 min continuous): prioritize building easy aerobic duration; slow target slightly if effort is high.
+      if (lvl < 11) {
+        const adj = avgEff >= 7 ? 20 : avgEff <= 5 ? -5 : 5;
+        const target = clamp(round5(med + adj), 315, 510);
+        const why = avgEff >= 7
+          ? `Recent GPS median was ${Math.floor(med / 60)}:${String(Math.round(med % 60)).padStart(2, '0')}/km at ${avgEff.toFixed(1)}/10 effort. Ease to ~${Math.floor(target / 60)}:${String(Math.round(target % 60)).padStart(2, '0')}/km so breathing stays easy and duration advances.`
+          : `Building aerobic base to 30 min nonstop around ${Math.floor(target / 60)}:${String(Math.round(target % 60)).padStart(2, '0')}/km.`;
+        return { target, band: 20, baseline: Math.round(med), stage: 'base', why };
+      }
+      // At L12+: every 2 easy valid runs (effort <= 6) steps target pace faster by 10 s/km.
+      const easyCount = valid.filter((s) => (+s.run.lvl || 0) >= 11 && +(s.run.effort || 6) <= 6).length;
+      const steps = Math.floor(easyCount / 2);
+      const target = clamp(round5(med - steps * 10), 300, 480);
+      return { target, band: 20, baseline: Math.round(med), stage: 'pace', why: `Endurance base built (30+ min). Gradual pace progression: ${Math.floor(target / 60)}:${String(Math.round(target % 60)).padStart(2, '0')}/km target (easy effort ≤ 6/10).` };
+    });
+  }
+
   function planSession(tid, ctx) {
     const T = TPL[tid]; const items = [];
     let prep = T.prep || []; if (ctx.short) prep = prep.slice(0, 2);
@@ -241,9 +269,9 @@ export function createModel(state, now = Date.now()) {
     }
     let run = null;
     if (T.run || (T.fin && !ctx.short && ctx.zone !== 'red')) {
-      const full = !!T.run, rl = runLevel();
+      const full = !!T.run, rl = runLevel(), pp = pacePlan(rl.lvl);
       if (ctx.kn) run = { alt: 'walk', full, lvl: rl.lvl, desc: 'Brisk walk, 20 min (knee flagged today)', phases: [{ n: 'Brisk walk', s: 1200, t: 'run' }] };
-      else { const L = RUN[rl.lvl]; run = { alt: 'run', full, lvl: rl.lvl, desc: runDesc(L, full), phases: runPhases(L, full), why: rl.why }; }
+      else { const L = RUN[rl.lvl]; run = { alt: 'run', full, lvl: rl.lvl, desc: runDesc(L, full), phases: runPhases(L, full), why: rl.why, paceTarget: pp.target, paceRecommended: pp.target, paceBand: pp.band, paceWhy: pp.why, paceStage: pp.stage }; }
     }
     // Apply custom per-template order if saved; default puts running first when present.
     const defaultOrder = [];
@@ -461,7 +489,7 @@ export function createModel(state, now = Date.now()) {
   }
 
   return {
-    P, programStart, sessions, real, trainingTimes, pending, weighins, prehab, tests, vx, bwAt, lastTest, testMax, phaseInfo, histOf, presc, runLevel,
+    P, programStart, sessions, real, trainingTimes, pending, weighins, prehab, tests, vx, bwAt, lastTest, testMax, phaseInfo, histOf, presc, runLevel, pacePlan,
     planSession, planTest, ctxFor, isFastDay, weekStartOf, weeks, plannedDays, streak, e1rm, banister, fatigueSignal, coachNotes, weeklyReport, sessLoad
   };
 }

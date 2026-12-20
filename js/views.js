@@ -230,9 +230,13 @@ function runBlockHTML(L, tokIdx = -1, tokLen = 0) {
   const R = L.run; if (!R) return '';
   const g = R.gps, test = R.alt === 'test';
   const moveBtns = tokIdx >= 0 && tokLen > 1 ? `<div class="row nowrap"><button class="btn sm ghost" data-act="moveex" data-tok="run" data-dir="-1" ${tokIdx === 0 ? 'disabled' : ''} aria-label="Move run up">↑</button><button class="btn sm ghost" data-act="moveex" data-tok="run" data-dir="1" ${tokIdx === tokLen - 1 ? 'disabled' : ''} aria-label="Move run down">↓</button></div>` : '';
+  const pTgt = R.paceTarget || R.paceRecommended;
+  const paceLine = !test && R.alt !== 'walk' && pTgt ? `<div class="note info"><span class="small"><b>Target pace: ${fmtPace(pTgt)} /km</b> (±${R.paceBand || 20} s)${R.paceRecommended && R.paceTarget !== R.paceRecommended ? ` · recommended ${fmtPace(R.paceRecommended)}` : ''}</span>${R.paceWhy ? `<span class="small muted">${esc(R.paceWhy)}</span>` : ''}</div>` : '';
   return `<div class="ex" id="runblock"><div class="spread"><div><div class="eyebrow">${test ? 'Test · last item' : R.alt === 'free' ? 'Free run' : R.full ? 'Main run' : 'Run'}${R.alt === 'run' ? ` · level ${R.lvl + 1}` : ''}</div><h3>${test ? 'Continuous easy run' : R.alt === 'walk' ? 'Brisk walk' : R.alt === 'free' ? 'Run' : 'Run-walk'}</h3></div>${moveBtns}</div>
       ${R.desc ? `<p class="small muted">${esc(R.desc)}. Easy pace: you can talk in full sentences.${R.why ? ' ' + esc(R.why) : ''}</p>` : ''}
-      <label class="toggle ${R.gpsOn ? 'on' : ''}"><input type="checkbox" id="gpsOn" data-ch="gpson" ${R.gpsOn ? 'checked' : ''}> Track distance with GPS</label>
+      ${paceLine}
+      <label class="toggle ${prefs.runVoice ? 'on' : ''}"><input type="checkbox" id="runVoiceOn" data-ch="pref" data-k="runVoice" ${prefs.runVoice ? 'checked' : ''} ${canSpeak() ? '' : 'disabled'}> Run voice cues (transitions + pace coaching)</label>
+      <label class="toggle ${R.gpsOn ? 'on' : ''}"><input type="checkbox" id="gpsOn" data-ch="gpson" ${R.gpsOn ? 'checked' : ''}> Track distance &amp; pace with GPS</label>
       ${g && g.km ? `<p class="small num">${g.km.toFixed(2)} km${g.pace ? ` · ${fmtPace(g.pace)} /km` : ''}</p>` : ''}
       ${R.secs && (test || R.alt === 'free') && !L.timer ? `<p class="num"><b>${fmtDur(R.secs)}</b> <span class="small muted">recorded</span></p>` : ''}
       <a class="btn runbtn" href="#timer" data-act="runtimer">${L.timer ? 'Open run timer' : test ? (R.secs ? 'Run again' : 'Start the stopwatch') : R.alt === 'free' ? 'Start run' : 'Start run timer'}</a>
@@ -332,10 +336,14 @@ export function viewTimer(M, ui) {
   const watch = tm.mode === 'watch';
   const finished = !watch && tm.idx >= tm.phases.length;
   const cls = finished ? '' : watch ? 'run' : tm.phases[tm.idx].t;
+  const showPace = R && R.alt !== 'walk' && R.alt !== 'test' && (R.paceTarget || R.paceRecommended);
+  const tgt = showPace ? (R.paceTarget || R.paceRecommended) : 0;
+  const rec = showPace ? (R.paceRecommended || tgt) : 0;
   return `<section class="card"><div class="timer ${cls}" id="timerBox">${timerInner(ui)}</div>
     ${R && R.gpsOn ? `<div class="grid3 gpsbox" id="gpsBox">${gpsInner(ui)}</div>` : ''}
+    ${showPace ? `<div class="note info"><div class="spread"><span class="small"><b>Target ${fmtPace(tgt)} /km</b> <span class="muted">(rec ${fmtPace(rec)} ±${R.paceBand || 20} s)</span></span><span class="row nowrap"><button class="btn sm" data-act="paceadj" data-v="-10" aria-label="10 seconds faster">−10s</button><button class="btn sm" data-act="paceadj" data-v="10" aria-label="10 seconds easier">+10s</button></span></div>${R.paceChanges && R.paceChanges.length ? `<span class="small muted">Adjusted ${R.paceChanges.length}× this run (logged)</span>` : ''}</div>` : ''}
     <div class="grid3">${finished ? `<button class="btn runbtn" data-act="tback" style="grid-column:1/-1">Back to the workout</button>` : `<button class="btn" data-act="tpause" id="tpauseBtn">${tm.running ? 'Pause' : 'Resume'}</button>${watch ? '<span></span>' : '<button class="btn" data-act="tskip">Skip phase</button>'}<button class="btn danger" data-act="tstop">${watch ? 'Finish run' : 'End'}</button>`}</div>
-    <p class="small muted">Keep this screen open: the app keeps it awake, beeps at each change and counts down the last 3 seconds.</p></section>`;
+    <p class="small muted">Keep this screen open in the browser; in the Android app GPS, voice cues, and the lock-screen pace update keep running with the screen off.</p></section>`;
 }
 export function timerInner(ui) {
   const tm = ui.live.timer;
@@ -451,7 +459,8 @@ export function viewPlan(M, ui) {
     ${M.programStart ? '<button class="btn sm danger" data-act="restart">Restart from Re-entry (after a long break)</button>' : ''}</section>
   <section class="card"><h3>During workouts</h3><div class="stack">
     <label class="toggle ${prefs.focus ? 'on' : ''}"><input type="checkbox" id="prefFocus" data-ch="pref" data-k="focus" ${prefs.focus ? 'checked' : ''}> Focus view: one set at a time with demo, rest countdown and auto-advance</label>
-    <label class="toggle ${prefs.voice ? 'on' : ''}"><input type="checkbox" id="prefVoice" data-ch="pref" data-k="voice" ${prefs.voice ? 'checked' : ''} ${canSpeak() ? '' : 'disabled'}> Spoken cues: next exercise, rest over, hold countdown, run phases</label>
+    <label class="toggle ${prefs.voice ? 'on' : ''}"><input type="checkbox" id="prefVoice" data-ch="pref" data-k="voice" ${prefs.voice ? 'checked' : ''} ${canSpeak() ? '' : 'disabled'}> Spoken cues: next exercise, rest over, hold countdown</label>
+    <label class="toggle ${prefs.runVoice ? 'on' : ''}"><input type="checkbox" id="prefRunVoice" data-ch="pref" data-k="runVoice" ${prefs.runVoice ? 'checked' : ''} ${canSpeak() ? '' : 'disabled'}> Run voice guidance: always speak run/walk switches and pace cues</label>
     ${canSpeak() ? '<button class="btn sm ghost" data-act="voicetest">Test the voice</button>' : '<p class="small muted">This browser has no speech voice.</p>'}</div>
     <p class="small muted">Saved on this device only.</p></section>
   <section class="card"><h3>Weekly schedule</h3><div class="stack">${sched}</div>
