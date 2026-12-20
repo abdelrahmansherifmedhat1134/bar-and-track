@@ -610,6 +610,7 @@ document.addEventListener('click', (e) => {
     }
     case 'variant': { const [base, nx] = String(d.id).split(':'); if (EX[nx]) { store.updateProfile({ variant: { ...store.state.profile.variant, [base]: nx } }); toast(`Switched to ${EX[nx].n}.`); } break; }
     case 'deloadnow': { const ph = model().phaseInfo(); if (ph.week) store.updateProfile({ deloadWeeks: [...new Set([...(store.state.profile.deloadWeeks || []), ph.week])] }); toast('This week is now a deload week.'); break; }
+    case 'undodeload': { const ph = model().phaseInfo(); if (ph.week) store.updateProfile({ deloadWeeks: (store.state.profile.deloadWeeks || []).filter((w) => w !== ph.week) }); toast('Manual deload removed.'); break; }
     case 'progx': ui.progX = d.v; render(); break;
     case 'repoff': ui.reportOffset = +d.v; render(); break;
     case 'copyreport': { const t = $('#reportText').textContent; navigator.clipboard.writeText(t).then(() => toast('Report copied.'), () => toast('Copy failed. Select the text and copy it.')); break; }
