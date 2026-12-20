@@ -1,5 +1,6 @@
 // Training logic. Pure functions over a state snapshot; no DOM. Tested in tests/program.test.mjs.
 import { EX, TPL, RUN, TESTS, VOL_TARGET, PROGRAM_TPLS } from './data.js';
+import { activePaceFromRoute } from './gpsmath.js';
 import { DAY, dayKey, fromKey, dayStart, daysBetween, addDays, clamp, mean, fmtDur, fmtDate, round1, MONTHS } from './util.js';
 
 export const READY = { green: 3.5, yellow: 2.5 };
@@ -211,17 +212,26 @@ export function createModel(state, now = Date.now()) {
     });
   }
 
-  /** Recommended easy-run pace (s/km) & progression from clean GPS history. */
+  /** Recommended easy-run pace (s/km) & progression from clean or gap-recovered GPS history. */
   function pacePlan(lvl = runLevel().lvl) {
     return cached('pace:' + lvl, () => {
-      const valid = real.filter((s) => s.run && s.run.gps && s.run.gps.km >= 1.5 && s.run.gps.pace >= 210 && s.run.gps.pace <= 630);
       const round5 = (v) => Math.round(v / 5) * 5;
-      if (!valid.length) return { target: 420, band: 20, baseline: null, stage: 'base', why: 'Default easy base pace (~7:00 /km) until a clean GPS run is logged.' };
-      const recent = valid.slice(0, 4);
-      const paces = recent.map((s) => +s.run.gps.pace).sort((a, b) => a - b);
+      const samples = [];
+      for (const s of real) {
+        const g = s.run && s.run.gps; if (!g) continue;
+        let pace = null;
+        if (g.km >= 1.5 && g.pace >= 210 && g.pace <= 630) pace = +g.pace;
+        else if (g.route && g.route.length >= 2) {
+          const rec = activePaceFromRoute(g.route);
+          if (rec && rec >= 210 && rec <= 630) pace = rec;
+        }
+        if (pace) samples.push({ pace, eff: +(s.run.effort || (s.post && s.post.rpe) || 6), lvl: +(s.run.lvl || 0) });
+      }
+      if (!samples.length) return { target: 420, band: 20, baseline: null, stage: 'base', why: 'Default easy base pace (~7:00 /km) until a clean GPS run is logged.' };
+      const recent = samples.slice(0, 4);
+      const paces = recent.map((x) => x.pace).sort((a, b) => a - b);
       const med = paces[Math.floor(paces.length / 2)];
-      const effs = recent.map((s) => +(s.run.effort || (s.post && s.post.rpe) || 6));
-      const avgEff = mean(effs);
+      const avgEff = mean(recent.map((x) => x.eff));
       // Below L12 (30 min continuous): prioritize building easy aerobic duration; slow target slightly if effort is high.
       if (lvl < 11) {
         const adj = avgEff >= 7 ? 20 : avgEff <= 5 ? -5 : 5;
@@ -232,7 +242,7 @@ export function createModel(state, now = Date.now()) {
         return { target, band: 20, baseline: Math.round(med), stage: 'base', why };
       }
       // At L12+: every 2 easy valid runs (effort <= 6) steps target pace faster by 10 s/km.
-      const easyCount = valid.filter((s) => (+s.run.lvl || 0) >= 11 && +(s.run.effort || 6) <= 6).length;
+      const easyCount = samples.filter((x) => x.lvl >= 11 && x.eff <= 6).length;
       const steps = Math.floor(easyCount / 2);
       const target = clamp(round5(med - steps * 10), 300, 480);
       return { target, band: 20, baseline: Math.round(med), stage: 'pace', why: `Endurance base built (30+ min). Gradual pace progression: ${Math.floor(target / 60)}:${String(Math.round(target % 60)).padStart(2, '0')}/km target (easy effort ≤ 6/10).` };

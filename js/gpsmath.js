@@ -114,6 +114,23 @@ export class PaceCoach {
   }
 }
 
+/**
+ * Recovers running pace (s/km) from continuous active route segments only
+ * (ignoring long GPS blackout gaps where Android/browser suspended tracking).
+ */
+export function activePaceFromRoute(route, maxGapS = 25, minSpeed = 1.5, maxSpeed = 7.0, minDistM = 200) {
+  if (!route || route.length < 2) return null;
+  let dist = 0, sec = 0;
+  for (let i = 1; i < route.length; i++) {
+    const dt = (route[i][2] - route[i - 1][2]) / 1000;
+    if (dt <= 0 || dt > maxGapS) continue;
+    const d = haversine(route[i - 1][0], route[i - 1][1], route[i][0], route[i][1]);
+    const v = d / dt;
+    if (v >= minSpeed && v <= maxSpeed) { dist += d; sec += dt; }
+  }
+  return dist >= minDistM ? sec / (dist / 1000) : null;
+}
+
 /** Projects a route to SVG points inside w×h with padding. */
 export function routePath(route, w, h, pad = 8) {
   if (!route || route.length < 2) return '';

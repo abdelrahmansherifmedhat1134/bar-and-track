@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { haversine, GpsTrack, PaceCoach, routePath } from '../js/gpsmath.js';
+import { haversine, GpsTrack, PaceCoach, activePaceFromRoute, routePath } from '../js/gpsmath.js';
 
 test('haversine: 1 degree of latitude ≈ 111.2 km', () => {
   assert.ok(Math.abs(haversine(30, 31, 31, 31) - 111195) < 50);
@@ -56,4 +56,21 @@ test('PaceCoach filters grace period, drift window, cooldown, and 4-min check-in
   assert.equal(pc.update(420, 'run', 300000), null);
   const ok = pc.update(420, 'run', 445000);
   assert.ok(ok && ok.action === 'ok');
+});
+
+test('activePaceFromRoute recovers pace while skipping long GPS blackout gaps', () => {
+  const mPerDeg = 111195;
+  const pts = [
+    [30.0, 31.0, 0],
+    [30.0 + 100 / mPerDeg, 31.0, 40000],     // 40s gap ignored
+    [30.0 + 125 / mPerDeg, 31.0, 50000],     // 25m in 10s (2.5 m/s = 6:40/km)
+    [30.0 + 250 / mPerDeg, 31.0, 100000],    // 125m in 50s -> gap >25s ignored
+  ];
+  // Use continuous 10s steps over 250m
+  const cont = [];
+  for (let i = 0; i <= 10; i++) cont.push([30.0 + (i * 25) / mPerDeg, 31.0, i * 10000]);
+  cont.push([30.0 + 500 / mPerDeg, 31.0, 700000]); // 10-min blackout gap
+  const p = activePaceFromRoute(cont);
+  assert.ok(p && Math.abs(p - 400) < 5, 'expected ~400 s/km, got ' + p);
+  assert.equal(activePaceFromRoute(pts), null);
 });
